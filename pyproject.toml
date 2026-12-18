@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phi-physics"
+version = "0.1.0"
+description = "Physics-native IR, Python eDSL, and unified multimodal tokenization for Physics-Informed AI."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["phi*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"
