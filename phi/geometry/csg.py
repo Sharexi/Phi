@@ -1,16 +1,20 @@
-"""Constructive Solid Geometry (CSG) boolean combinations of Domains.
-
-YOUR PLAYGROUND (Challenge 4 & Bonus)!
-Because `Domain` defines `__sub__`, `__or__`, and `__and__`, once you implement
-these classes you can build complex physics geometries like:
+"""Constructive solid geometry: boolean combinations of domains.
 
     channel = Box2D((0, 4), (0, 1)) - Disk((1.0, 0.5), radius=0.15)
 
-And `sample_interior()` works AUTOMATICALLY via `Domain`'s rejection sampler!
+In SDF form every operation is one line:
 
-Run tests with:
-    pytest -k TestCSGDifference
-    pytest -k TestCSGUnionIntersection
+    union:        min(sdf_A, sdf_B)
+    intersection: max(sdf_A, sdf_B)
+    difference:   max(sdf_A, −sdf_B)
+
+These are exact on the zero level set (the boundary), which is what containment
+and boundary sampling rely on; away from the boundary they are bounds on the
+true distance.
+
+Boundary segments of the children are namespaced as "left:<name>" and
+"right:<name>". A child's boundary point is kept only where it is still a
+boundary point of the combination.
 """
 
 from __future__ import annotations
@@ -21,64 +25,63 @@ import numpy as np
 
 from phi.geometry.base import Domain, ensure_points
 
+_TOL = 1e-9
 
-class Difference(Domain):
-    """Challenge 4: Subtract `right` from `left` (`left - right`).
 
-    Example: `Box2D((0, 4), (0, 1)) - Disk((1.0, 0.5), 0.15)` creates a 2D
-    channel with a circular obstacle carved out of it.
+class _BinaryCSG(Domain):
+    """Shared machinery for binary CSG operations."""
 
-    What this class should do:
-    1. `__init__(self, left: Domain, right: Domain)`:
-       - Validate `left.dim == right.dim` (raise `ValueError` if mismatched).
-       - Store `self.left = left` and `self.right = right`.
-    2. `dim` property: return `self.left.dim`.
-    3. `bounds()`:
-       - Subtracting `right` can only shrink `left`, so `self.left.bounds()`
-         is always a valid bounding box!
-    4. `sdf(points)`:
-       - In SDF geometry, carving `right` out of `left` is literally one line:
-         `np.maximum(self.left.sdf(pts), -self.right.sdf(pts))`
-       - Check why: a point is inside `left - right` iff `left.sdf < 0` AND
-         `right.sdf > 0` (i.e. `-right.sdf < 0`), so `max(...) < 0`!
-    5. `boundary_names()`:
-       - Namespace the children's boundaries so names never collide:
-         `tuple(f"left:{n}" for n in self.left.boundary_names()) + tuple(f"right:{n}" for n in self.right.boundary_names())`
-       - E.g. for `Box2D - Disk`:
-         `("left:left", "left:right", "left:bottom", "left:top", "right:circle")`.
-    6. `sample_boundary(n, name=None, rng=None)`:
-       - Subtle, cool geometry insight:
-         * Points on `left`'s boundary are ONLY true boundary points of
-           `left - right` if they lie OUTSIDE `right` (`self.right.sdf(p) >= -tol`).
-         * Points on `right`'s boundary are ONLY true boundary points of
-           `left - right` if they lie INSIDE `left` (`self.left.sdf(p) <= tol`).
-       - If `name` starts with `"left:"`: sample from `self.left.sample_boundary(..., name=subname)`
-         and keep points with `self.right.sdf(pts) >= -1e-9` until you have `n` points.
-       - If `name` starts with `"right:"`: sample from `self.right.sample_boundary(..., name=subname)`
-         and keep points with `self.left.sdf(pts) <= 1e-9` until you have `n` points.
-       - If `name is None`: sample from both (e.g., half from filtered left boundary,
-         half from filtered right boundary, or random mix) until you have `n` points.
-       - Unknown `name`: raise `ValueError`.
-    7. `to_ir_dict()`:
-       - Return:
-         `{"type": "Difference", "dim": self.dim, "left": self.left.to_ir_dict(), "right": self.right.to_ir_dict()}`
-    """
+    _type: str = ""
 
     def __init__(self, left: Domain, right: Domain) -> None:
-        raise NotImplementedError("Challenge 4: implement Difference.__init__")
+        if left.dim != right.dim:
+            raise ValueError(
+                f"Cannot combine a {left.dim}D domain with a {right.dim}D domain."
+            )
+        self.left = left
+        self.right = right
 
     @property
     def dim(self) -> int:
-        raise NotImplementedError("Challenge 4: implement Difference.dim")
-
-    def bounds(self) -> tuple[tuple[float, float], ...]:
-        raise NotImplementedError("Challenge 4: implement Difference.bounds")
-
-    def sdf(self, points: Any) -> np.ndarray:
-        raise NotImplementedError("Challenge 4: implement Difference.sdf")
+        return self.left.dim
 
     def boundary_names(self) -> tuple[str, ...]:
-        raise NotImplementedError("Challenge 4: implement Difference.boundary_names")
+        return tuple(f"left:{n}" for n in self.left.boundary_names()) + tuple(
+            f"right:{n}" for n in self.right.boundary_names()
+        )
+
+    def _keep_left(self, pts: np.ndarray) -> np.ndarray:
+        """Mask of left-boundary points that survive in the combination."""
+        raise NotImplementedError
+
+    def _keep_right(self, pts: np.ndarray) -> np.ndarray:
+        """Mask of right-boundary points that survive in the combination."""
+        raise NotImplementedError
+
+    def _filtered(
+        self,
+        child: Domain,
+        keep: Any,
+        n: int,
+        name: str | None,
+        rng: np.random.Generator,
+        max_batches: int = 200,
+    ) -> np.ndarray:
+        collected: list[np.ndarray] = []
+        total = 0
+        batch = max(2 * n, 64)
+        for _ in range(max_batches):
+            pts = child.sample_boundary(batch, name=name, rng=rng)
+            pts = pts[keep(pts)]
+            if len(pts):
+                collected.append(pts)
+                total += len(pts)
+                if total >= n:
+                    return np.vstack(collected)[:n]
+        raise RuntimeError(
+            f"Could not collect {n} boundary points on {name or 'the boundary'}; "
+            "it may be fully removed by the combination."
+        )
 
     def sample_boundary(
         self,
@@ -86,87 +89,95 @@ class Difference(Domain):
         name: str | None = None,
         rng: np.random.Generator | None = None,
     ) -> np.ndarray:
-        raise NotImplementedError("Challenge 4: implement Difference.sample_boundary")
+        if n < 0:
+            raise ValueError(f"n must be >= 0, got {n}.")
+        rng = rng or np.random.default_rng()
+        if n == 0:
+            return np.empty((0, self.dim))
+        if name is None:
+            n_left = n // 2
+            parts = []
+            if n_left:
+                parts.append(self._filtered(self.left, self._keep_left, n_left, None, rng))
+            parts.append(self._filtered(self.right, self._keep_right, n - n_left, None, rng))
+            return np.vstack(parts)
+        side, _, sub = name.partition(":")
+        if side == "left" and sub in self.left.boundary_names():
+            return self._filtered(self.left, self._keep_left, n, sub, rng)
+        if side == "right" and sub in self.right.boundary_names():
+            return self._filtered(self.right, self._keep_right, n, sub, rng)
+        raise ValueError(f"Unknown boundary {name!r}; expected one of {self.boundary_names()}.")
 
     def to_ir_dict(self) -> dict[str, Any]:
-        raise NotImplementedError("Challenge 4: implement Difference.to_ir_dict")
+        return {
+            "type": self._type,
+            "dim": self.dim,
+            "left": self.left.to_ir_dict(),
+            "right": self.right.to_ir_dict(),
+        }
 
 
-class Union(Domain):
-    """Bonus Challenge 5a: Union of two domains (`left | right`).
+class Difference(_BinaryCSG):
+    """`left − right`: `left` with `right` carved out."""
 
-    Hints:
-    - `bounds()`: axis-wise `(min(l_min, r_min), max(l_max, r_max))`.
-    - `sdf(points)`: `np.minimum(self.left.sdf(pts), self.right.sdf(pts))`.
-    - Filtered boundary condition:
-        * left boundary points kept when `right.sdf(p) >= -1e-9` (not buried inside right)
-        * right boundary points kept when `left.sdf(p) >= -1e-9` (not buried inside left)
-    - `to_ir_dict()`: `{"type": "Union", "dim": self.dim, "left": ..., "right": ...}`.
-    """
-
-    def __init__(self, left: Domain, right: Domain) -> None:
-        raise NotImplementedError("Bonus Challenge: implement Union.__init__")
-
-    @property
-    def dim(self) -> int:
-        raise NotImplementedError("Bonus Challenge: implement Union.dim")
+    _type = "Difference"
 
     def bounds(self) -> tuple[tuple[float, float], ...]:
-        raise NotImplementedError("Bonus Challenge: implement Union.bounds")
+        return self.left.bounds()
 
     def sdf(self, points: Any) -> np.ndarray:
-        raise NotImplementedError("Bonus Challenge: implement Union.sdf")
+        pts = ensure_points(points, self.dim)
+        return np.maximum(self.left.sdf(pts), -self.right.sdf(pts))
 
-    def boundary_names(self) -> tuple[str, ...]:
-        raise NotImplementedError("Bonus Challenge: implement Union.boundary_names")
+    def _keep_left(self, pts: np.ndarray) -> np.ndarray:
+        return self.right.sdf(pts) >= -_TOL
 
-    def sample_boundary(
-        self,
-        n: int,
-        name: str | None = None,
-        rng: np.random.Generator | None = None,
-    ) -> np.ndarray:
-        raise NotImplementedError("Bonus Challenge: implement Union.sample_boundary")
-
-    def to_ir_dict(self) -> dict[str, Any]:
-        raise NotImplementedError("Bonus Challenge: implement Union.to_ir_dict")
+    def _keep_right(self, pts: np.ndarray) -> np.ndarray:
+        return self.left.sdf(pts) <= _TOL
 
 
-class Intersection(Domain):
-    """Bonus Challenge 5b: Intersection of two domains (`left & right`).
+class Union(_BinaryCSG):
+    """`left | right`."""
 
-    Hints:
-    - `bounds()`: axis-wise `(max(l_min, r_min), min(l_max, r_max))`.
-    - `sdf(points)`: `np.maximum(self.left.sdf(pts), self.right.sdf(pts))`.
-    - Filtered boundary condition:
-        * left boundary points kept when `right.sdf(p) <= 1e-9` (inside right)
-        * right boundary points kept when `left.sdf(p) <= 1e-9` (inside left)
-    - `to_ir_dict()`: `{"type": "Intersection", "dim": self.dim, "left": ..., "right": ...}`.
-    """
-
-    def __init__(self, left: Domain, right: Domain) -> None:
-        raise NotImplementedError("Bonus Challenge: implement Intersection.__init__")
-
-    @property
-    def dim(self) -> int:
-        raise NotImplementedError("Bonus Challenge: implement Intersection.dim")
+    _type = "Union"
 
     def bounds(self) -> tuple[tuple[float, float], ...]:
-        raise NotImplementedError("Bonus Challenge: implement Intersection.bounds")
+        return tuple(
+            (min(l0, r0), max(l1, r1))
+            for (l0, l1), (r0, r1) in zip(self.left.bounds(), self.right.bounds())
+        )
 
     def sdf(self, points: Any) -> np.ndarray:
-        raise NotImplementedError("Bonus Challenge: implement Intersection.sdf")
+        pts = ensure_points(points, self.dim)
+        return np.minimum(self.left.sdf(pts), self.right.sdf(pts))
 
-    def boundary_names(self) -> tuple[str, ...]:
-        raise NotImplementedError("Bonus Challenge: implement Intersection.boundary_names")
+    def _keep_left(self, pts: np.ndarray) -> np.ndarray:
+        return self.right.sdf(pts) >= -_TOL
 
-    def sample_boundary(
-        self,
-        n: int,
-        name: str | None = None,
-        rng: np.random.Generator | None = None,
-    ) -> np.ndarray:
-        raise NotImplementedError("Bonus Challenge: implement Intersection.sample_boundary")
+    def _keep_right(self, pts: np.ndarray) -> np.ndarray:
+        return self.left.sdf(pts) >= -_TOL
 
-    def to_ir_dict(self) -> dict[str, Any]:
-        raise NotImplementedError("Bonus Challenge: implement Intersection.to_ir_dict")
+
+class Intersection(_BinaryCSG):
+    """`left & right`."""
+
+    _type = "Intersection"
+
+    def bounds(self) -> tuple[tuple[float, float], ...]:
+        out = []
+        for (l0, l1), (r0, r1) in zip(self.left.bounds(), self.right.bounds()):
+            lo, hi = max(l0, r0), min(l1, r1)
+            if lo > hi:
+                raise ValueError("The intersection is empty.")
+            out.append((lo, hi))
+        return tuple(out)
+
+    def sdf(self, points: Any) -> np.ndarray:
+        pts = ensure_points(points, self.dim)
+        return np.maximum(self.left.sdf(pts), self.right.sdf(pts))
+
+    def _keep_left(self, pts: np.ndarray) -> np.ndarray:
+        return self.right.sdf(pts) <= _TOL
+
+    def _keep_right(self, pts: np.ndarray) -> np.ndarray:
+        return self.left.sdf(pts) <= _TOL

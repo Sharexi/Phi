@@ -1,6 +1,7 @@
 """Reference implementation of the PhiTok v0.1 Open Physics Tokenization Contract.
 
-See `docs/token_contract.md` for the full RFC specification.
+Superseded: kept for reference until tokenization is redesigned on top of the
+new IR (see `docs/design/`). See `docs/token_contract.md` for the original RFC.
 
 This module provides:
 - `TokenModality` and `PhiVocab`: canonical reserved token taxonomy.

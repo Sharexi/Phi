@@ -5,11 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "phi-physics"
 version = "0.1.0"
-description = "Physics-native IR, Python eDSL, and unified multimodal tokenization for Physics-Informed AI."
+description = "Machine-readable physics: fields, laws and symmetries as verified, description-independent structures."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",
+    "sympy>=1.12",
 ]
 
 [project.optional-dependencies]

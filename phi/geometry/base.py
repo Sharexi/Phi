@@ -135,9 +135,8 @@ class Domain(ABC):
         """Sample `n` points uniformly inside the domain.
 
         This default implementation uses rejection sampling inside `self.bounds()`.
-        Primitives like `Interval`, `Box2D`, and `Disk` can override this for
-        exact, zero-rejection sampling — while CSG shapes get interior sampling
-        for free!
+        Primitives override it with exact, rejection-free sampling; CSG
+        combinations inherit it.
         """
         if n < 0:
             raise ValueError(f"n must be >= 0, got {n}.")

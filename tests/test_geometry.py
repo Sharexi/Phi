@@ -1,13 +1,4 @@
-"""Progressive test suite for Phi's geometric domains.
-
-Run one challenge at a time:
-    pytest -k TestDomainBase
-    pytest -k TestInterval
-    pytest -k TestBox2D
-    pytest -k TestDisk
-    pytest -k TestCSGDifference
-    pytest -k TestCSGUnionIntersection
-"""
+"""Tests for Phi's geometric domains: primitives and CSG combinations."""
 
 from __future__ import annotations
 
@@ -18,7 +9,7 @@ from phi.geometry import Box2D, Difference, Disk, Domain, Intersection, Interval
 
 
 # ----------------------------------------------------------------------
-# Sanity tests for the pre-built base utilities (passes immediately!)
+# Base utilities
 # ----------------------------------------------------------------------
 
 
@@ -37,7 +28,7 @@ class TestDomainBase:
 
 
 # ----------------------------------------------------------------------
-# Challenge 1: Interval (1D)
+# Interval (1D)
 # ----------------------------------------------------------------------
 
 
@@ -83,7 +74,7 @@ class TestInterval:
 
 
 # ----------------------------------------------------------------------
-# Challenge 2: Box2D
+# Box2D
 # ----------------------------------------------------------------------
 
 
@@ -105,7 +96,7 @@ class TestBox2D:
             [1.0, 2.0],   # center -> nearest wall is 1.0 away -> -1.0
             [0.0, 2.0],   # on left wall -> 0.0
             [3.0, 2.0],   # outside right wall by 1.0 -> +1.0
-            [5.0, 8.0],   # outside top-right corner by (3, 4) -> +5.0!
+            [5.0, 8.0],   # outside top-right corner by (3, 4) -> +5.0
         ])
         expected = np.array([-1.0, 0.0, 1.0, 5.0])
         np.testing.assert_allclose(box.sdf(pts), expected)
@@ -148,7 +139,7 @@ class TestBox2D:
 
 
 # ----------------------------------------------------------------------
-# Challenge 3: Disk (2D)
+# Disk (2D)
 # ----------------------------------------------------------------------
 
 
@@ -182,12 +173,12 @@ class TestDisk:
         assert interior.shape == (4000, 2)
         radii = np.linalg.norm(interior, axis=1)
         assert np.all(radii <= 2.0)
-        # For area-uniform disk sampling, fraction inside r < R/2 is (1/2)^2 = 0.25!
-        # (Linear r sampling would wrongly give ~0.50.)
+        # For area-uniform disk sampling, fraction inside r < R/2 is (1/2)^2 = 0.25.
+        # (Linear r sampling would give ~0.50.)
         frac_inner = np.mean(radii < 1.0)
         assert 0.21 < frac_inner < 0.29, (
             f"Expected ~0.25 of points inside half-radius (area-uniform), got {frac_inner:.3f}. "
-            "Hint: use r = radius * np.sqrt(u)!"
+            "Disk sampling must be area-uniform."
         )
 
         boundary = disk.sample_boundary(200, name="circle", rng=rng)
@@ -206,7 +197,7 @@ class TestDisk:
 
 
 # ----------------------------------------------------------------------
-# Challenge 4: CSG Difference (Flow Past a Cylinder!)
+# CSG difference (flow past a cylinder)
 # ----------------------------------------------------------------------
 
 
@@ -227,11 +218,11 @@ class TestCSGDifference:
             "right:circle",
         )
 
-        # Center of cylinder is now OUTSIDE the channel!
+        # Center of cylinder is outside the channel!
         assert channel.sdf([[1.0, 0.5]])[0] > 0.0
-        # Open channel downstream is INSIDE
+        # Open channel downstream is inside
         assert channel.sdf([[3.0, 0.5]])[0] < 0.0
-        # Cylinder wall is ON the boundary
+        # Cylinder wall is on the boundary
         np.testing.assert_allclose(channel.sdf([[1.2, 0.5]]), [0.0], atol=1e-12)
 
     def test_dim_mismatch_raises(self) -> None:
@@ -242,7 +233,7 @@ class TestCSGDifference:
         rng = np.random.default_rng(7)
         channel = Box2D((0.0, 4.0), (0.0, 1.0)) - Disk((1.0, 0.5), radius=0.2)
 
-        # Interior comes for FREE from Domain.sample_interior!
+        # Interior sampling is inherited from Domain
         interior = channel.sample_interior(500, rng=rng)
         assert interior.shape == (500, 2)
         assert np.all(channel.sdf(interior) < 0.0)
@@ -256,7 +247,7 @@ class TestCSGDifference:
         notched = Box2D((0.0, 2.0), (0.0, 1.0)) - Disk((1.0, 1.0), radius=0.3)
         top_edge = notched.sample_boundary(100, name="left:top", rng=rng)
         assert top_edge.shape == (100, 2)
-        # No point on the surviving top edge may lie inside the cut-out notch!
+        # No point on the surviving top edge may lie inside the cut-out notch.
         assert np.all(np.abs(top_edge[:, 0] - 1.0) >= 0.3 - 1e-9)
 
         ir = channel.to_ir_dict()
@@ -266,7 +257,7 @@ class TestCSGDifference:
 
 
 # ----------------------------------------------------------------------
-# Bonus Challenge 5: CSG Union & Intersection
+# CSG Union & Intersection
 # ----------------------------------------------------------------------
 
 

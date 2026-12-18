@@ -1,6 +1,6 @@
-"""Quick terminal preview of your 2D geometric domains.
+"""Quick terminal preview of 2D geometric domains.
 
-Run after implementing Box2D, Disk, and Difference:
+Run:
     python examples/preview_geometry.py
 """
 

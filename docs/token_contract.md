@@ -1,6 +1,6 @@
 # PhiTok v0.1 — Open Physics Tokenization Contract (RFC)
 
-**Status:** Draft Standard (`0.1.0`)  
+**Status:** Superseded. Kept for reference. This contract merges theory, boundary and state data into one token schema; the design documents in `docs/design/` separate them, and tokenization will be redesigned on top of the new IR.  
 **Scope:** Model-agnostic, physically grounded multimodal tokenization for Physics-Informed AI, Neural Operators, and Physics Foundation Models.
 
 ---

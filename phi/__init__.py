@@ -1,4 +1,11 @@
-"""Phi: Native Physics IR, Python eDSL, and Multimodal Physics Tokenization."""
+"""Phi: machine-readable physics.
+
+Subpackages:
+    phi.core      Choices of description (frames, gauges, ...), units, invariance.
+    phi.particle  The Newtonian point particle: fields, theory, symmetries, trajectories.
+    phi.geometry  Domains as signed distance functions, with CSG.
+    phi.tokenizer PhiTok v0.1, superseded and kept for reference.
+"""
 
 from phi.geometry import (
     Box2D,

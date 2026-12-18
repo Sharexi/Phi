@@ -1,13 +1,7 @@
-"""Primitive geometric domains: Interval (1D), Box2D (2D), and Disk (2D).
+"""Primitive geometric domains: Interval (1D), Box2D (2D) and Disk (2D).
 
-YOUR PLAYGROUND!
-Implement each class below, one at a time, and run its matching test group:
-    pytest -k TestInterval
-    pytest -k TestBox2D
-    pytest -k TestDisk
-
-Tip: Use `ensure_points(points, self.dim)` from `phi.geometry.base` at the start
-of `sdf()` so you always get a clean float64 array of shape `(N, self.dim)`.
+Each primitive provides an exact signed distance function, exact (rejection-free)
+interior and boundary sampling, named boundary segments, and a JSON-safe IR form.
 """
 
 from __future__ import annotations
@@ -19,44 +13,33 @@ import numpy as np
 from phi.geometry.base import Domain, ensure_points
 
 
-class Interval(Domain):
-    """Challenge 1 (Warm-up): A 1D closed interval [a, b].
+def _check_n(n: int) -> None:
+    if n < 0:
+        raise ValueError(f"n must be >= 0, got {n}.")
 
-    What this class should do:
-    1. `__init__(self, a: float, b: float)`:
-       - Validate that `a < b` (raise `ValueError` if not).
-       - Store `self.a = float(a)` and `self.b = float(b)`.
-    2. `dim` property: return `1`.
-    3. `bounds()`: return `((self.a, self.b),)`.
-    4. `sdf(points)`:
-       - Convert `points` via `pts = ensure_points(points, 1)` (shape `(N, 1)`).
-       - Let `x = pts[:, 0]`, `mid = 0.5 * (self.a + self.b)`, `half = 0.5 * (self.b - self.a)`.
-       - Exact 1D SDF is `np.abs(x - mid) - half`.
-         (Check: at `x = mid`, sdf = `-half < 0`; at `a` or `b`, sdf = `0`; outside, `> 0`!)
-    5. `boundary_names()`: return `("left", "right")`.
-    6. `sample_interior(n, rng=None)`:
-       - Sample `n` uniform floats in `(self.a, self.b)` and return shape `(n, 1)`.
-    7. `sample_boundary(n, name=None, rng=None)`:
-       - If `name == "left"`: return `n` copies of `[[self.a]]` (shape `(n, 1)`).
-       - If `name == "right"`: return `n` copies of `[[self.b]]` (shape `(n, 1)`).
-       - If `name is None`: randomly pick `self.a` or `self.b` with 50/50 probability (shape `(n, 1)`).
-       - Any other `name`: raise `ValueError`.
-    8. `to_ir_dict()`:
-       - Return `{"type": "Interval", "dim": 1, "a": self.a, "b": self.b}`.
-    """
+
+class Interval(Domain):
+    """A closed interval [a, b] in 1D. Boundary segments: "left", "right"."""
 
     def __init__(self, a: float, b: float) -> None:
-        raise NotImplementedError("Challenge 1: implement Interval.__init__")
+        if a >= b:
+            raise ValueError(f"An interval needs a < b, got [{a}, {b}].")
+        self.a = float(a)
+        self.b = float(b)
 
     @property
     def dim(self) -> int:
         return 1
 
     def bounds(self) -> tuple[tuple[float, float], ...]:
-        raise NotImplementedError("Challenge 1: implement Interval.bounds")
+        return ((self.a, self.b),)
 
     def sdf(self, points: Any) -> np.ndarray:
-        raise NotImplementedError("Challenge 1: implement Interval.sdf")
+        """|x − mid| − half-length."""
+        x = ensure_points(points, dim=1)[:, 0]
+        mid = 0.5 * (self.a + self.b)
+        half = 0.5 * (self.b - self.a)
+        return np.abs(x - mid) - half
 
     def boundary_names(self) -> tuple[str, ...]:
         return ("left", "right")
@@ -67,7 +50,9 @@ class Interval(Domain):
         rng: np.random.Generator | None = None,
         max_batches: int = 200,
     ) -> np.ndarray:
-        raise NotImplementedError("Challenge 1: implement Interval.sample_interior")
+        _check_n(n)
+        rng = rng or np.random.default_rng()
+        return rng.uniform(self.a, self.b, size=(n, 1))
 
     def sample_boundary(
         self,
@@ -75,64 +60,49 @@ class Interval(Domain):
         name: str | None = None,
         rng: np.random.Generator | None = None,
     ) -> np.ndarray:
-        raise NotImplementedError("Challenge 1: implement Interval.sample_boundary")
+        _check_n(n)
+        if name == "left":
+            return np.full((n, 1), self.a, dtype=np.float64)
+        if name == "right":
+            return np.full((n, 1), self.b, dtype=np.float64)
+        if name is None:
+            rng = rng or np.random.default_rng()
+            return rng.choice([self.a, self.b], size=(n, 1))
+        raise ValueError(f"Unknown boundary {name!r}; expected one of {self.boundary_names()}.")
 
     def to_ir_dict(self) -> dict[str, Any]:
-        raise NotImplementedError("Challenge 1: implement Interval.to_ir_dict")
+        return {"type": "Interval", "dim": 1, "a": self.a, "b": self.b}
 
 
 class Box2D(Domain):
-    """Challenge 2: A 2D axis-aligned rectangle [x_min, x_max] x [y_min, y_max].
+    """An axis-aligned rectangle [x_min, x_max] × [y_min, y_max].
 
-    What this class should do:
-    1. `__init__(self, x_range: tuple[float, float], y_range: tuple[float, float])`:
-       - Unpack `(x_min, x_max)` and `(y_min, y_max)`.
-       - Validate `x_min < x_max` and `y_min < y_max` (raise `ValueError` otherwise).
-       - Store `self.x_min`, `self.x_max`, `self.y_min`, `self.y_max` as floats.
-    2. `dim` property: return `2`.
-    3. `bounds()`: return `((self.x_min, self.x_max), (self.y_min, self.y_max))`.
-    4. `sdf(points)`:
-       - Exact Euclidean SDF of a centered box with half-extents `(hx, hy)`:
-           1. Shift points to box center: `q = np.abs(pts - center) - half_extents`
-           2. Outside distance (handles corners accurately!):
-              `outside = np.linalg.norm(np.maximum(q, 0.0), axis=1)`
-           3. Inside distance (negative distance to nearest wall):
-              `inside = np.minimum(np.maximum(q[:, 0], q[:, 1]), 0.0)`
-           4. Return `outside + inside`!
-       - Notice how elegant that formula is: outside corners get true diagonal
-         Euclidean distance, while inside points get `-min(dist_to_wall)`.
-    5. `boundary_names()`: return `("left", "right", "bottom", "top")`.
-    6. `sample_interior(n, rng=None)`:
-       - Sample `x ~ U(x_min, x_max)` and `y ~ U(y_min, y_max)` -> shape `(n, 2)`.
-    7. `sample_boundary(n, name=None, rng=None)`:
-       - `"left"`:   `x = x_min`, `y ~ U(y_min, y_max)`
-       - `"right"`:  `x = x_max`, `y ~ U(y_min, y_max)`
-       - `"bottom"`: `x ~ U(x_min, x_max)`, `y = y_min`
-       - `"top"`:    `x ~ U(x_min, x_max)`, `y = y_max`
-       - `None`: pick edges proportionally to their lengths (`width` for top/bottom,
-         `height` for left/right) so sampling density is uniform around the perimeter!
-       - Unknown `name`: raise `ValueError`.
-    8. `to_ir_dict()`:
-       - Return:
-         `{"type": "Box2D", "dim": 2, "x_range": [self.x_min, self.x_max], "y_range": [self.y_min, self.y_max]}`
+    Boundary segments: "left", "right", "bottom", "top".
     """
 
-    def __init__(
-        self,
-        x_range: tuple[float, float],
-        y_range: tuple[float, float],
-    ) -> None:
-        raise NotImplementedError("Challenge 2: implement Box2D.__init__")
+    def __init__(self, x_range: tuple[float, float], y_range: tuple[float, float]) -> None:
+        (x_min, x_max), (y_min, y_max) = x_range, y_range
+        if x_min >= x_max or y_min >= y_max:
+            raise ValueError(f"A box needs min < max on both axes, got {x_range}, {y_range}.")
+        self.x_min, self.x_max = float(x_min), float(x_max)
+        self.y_min, self.y_max = float(y_min), float(y_max)
 
     @property
     def dim(self) -> int:
         return 2
 
     def bounds(self) -> tuple[tuple[float, float], ...]:
-        raise NotImplementedError("Challenge 2: implement Box2D.bounds")
+        return ((self.x_min, self.x_max), (self.y_min, self.y_max))
 
     def sdf(self, points: Any) -> np.ndarray:
-        raise NotImplementedError("Challenge 2: implement Box2D.sdf")
+        """Exact Euclidean SDF: true distance outside (corners included), −distance to the nearest wall inside."""
+        pts = ensure_points(points, dim=2)
+        center = np.array([self.x_min + self.x_max, self.y_min + self.y_max]) / 2.0
+        half = np.array([self.x_max - self.x_min, self.y_max - self.y_min]) / 2.0
+        q = np.abs(pts - center) - half
+        outside = np.linalg.norm(np.maximum(q, 0.0), axis=1)
+        inside = np.minimum(np.maximum(q[:, 0], q[:, 1]), 0.0)
+        return outside + inside
 
     def boundary_names(self) -> tuple[str, ...]:
         return ("left", "right", "bottom", "top")
@@ -143,7 +113,22 @@ class Box2D(Domain):
         rng: np.random.Generator | None = None,
         max_batches: int = 200,
     ) -> np.ndarray:
-        raise NotImplementedError("Challenge 2: implement Box2D.sample_interior")
+        _check_n(n)
+        rng = rng or np.random.default_rng()
+        x = rng.uniform(self.x_min, self.x_max, size=n)
+        y = rng.uniform(self.y_min, self.y_max, size=n)
+        return np.column_stack([x, y])
+
+    def _edge(self, name: str, n: int, rng: np.random.Generator) -> np.ndarray:
+        if name in ("left", "right"):
+            x = np.full(n, self.x_min if name == "left" else self.x_max)
+            y = rng.uniform(self.y_min, self.y_max, size=n)
+        elif name in ("bottom", "top"):
+            x = rng.uniform(self.x_min, self.x_max, size=n)
+            y = np.full(n, self.y_min if name == "bottom" else self.y_max)
+        else:
+            raise ValueError(f"Unknown boundary {name!r}; expected one of {self.boundary_names()}.")
+        return np.column_stack([x, y])
 
     def sample_boundary(
         self,
@@ -151,54 +136,53 @@ class Box2D(Domain):
         name: str | None = None,
         rng: np.random.Generator | None = None,
     ) -> np.ndarray:
-        raise NotImplementedError("Challenge 2: implement Box2D.sample_boundary")
+        """Sample a named edge, or the whole perimeter with density uniform in arc length."""
+        _check_n(n)
+        rng = rng or np.random.default_rng()
+        if name is not None:
+            return self._edge(name, n, rng)
+        width, height = self.x_max - self.x_min, self.y_max - self.y_min
+        lengths = np.array([height, height, width, width])
+        choice = rng.choice(4, size=n, p=lengths / lengths.sum())
+        out = np.empty((n, 2))
+        for i, edge in enumerate(self.boundary_names()):
+            mask = choice == i
+            out[mask] = self._edge(edge, int(mask.sum()), rng)
+        return out
 
     def to_ir_dict(self) -> dict[str, Any]:
-        raise NotImplementedError("Challenge 2: implement Box2D.to_ir_dict")
+        return {
+            "type": "Box2D",
+            "dim": 2,
+            "x_range": [self.x_min, self.x_max],
+            "y_range": [self.y_min, self.y_max],
+        }
 
 
 class Disk(Domain):
-    """Challenge 3: A 2D filled circle defined by `center=(cx, cy)` and `radius`.
-
-    What this class should do:
-    1. `__init__(self, center: tuple[float, float], radius: float)`:
-       - Validate `radius > 0` (raise `ValueError` otherwise).
-       - Validate `center` has length 2.
-       - Store `self.center = np.asarray(center, dtype=np.float64)` and `self.radius = float(radius)`.
-    2. `dim` property: return `2`.
-    3. `bounds()`:
-       - `((cx - r, cx + r), (cy - r, cy + r))`.
-    4. `sdf(points)`:
-       - `np.linalg.norm(pts - self.center, axis=1) - self.radius`.
-    5. `boundary_names()`: return `("circle",)`.
-    6. `sample_interior(n, rng=None)`:
-       - Fun math trap! If you sample `r ~ Uniform(0, R)`, points bunch up near
-         the center because area grows as `r^2`.
-       - For **area-uniform** sampling inside a disk:
-           `theta = rng.uniform(0.0, 2.0 * np.pi, size=n)`
-           `r = self.radius * np.sqrt(rng.uniform(0.0, 1.0, size=n))`
-           `x = cx + r * np.cos(theta)`, `y = cy + r * np.sin(theta)`
-       - The test suite specifically checks that the point density is uniform!
-    7. `sample_boundary(n, name=None, rng=None)`:
-       - Allow `name is None` or `name == "circle"` (raise `ValueError` otherwise).
-       - Sample `theta ~ U(0, 2*pi)` and place points at radius `self.radius`.
-    8. `to_ir_dict()`:
-       - Return:
-         `{"type": "Disk", "dim": 2, "center": [float(cx), float(cy)], "radius": self.radius}`
-    """
+    """A filled circle of given center and radius. Boundary segment: "circle"."""
 
     def __init__(self, center: tuple[float, float], radius: float) -> None:
-        raise NotImplementedError("Challenge 3: implement Disk.__init__")
+        c = np.asarray(center, dtype=np.float64)
+        if c.shape != (2,):
+            raise ValueError(f"center must have 2 components, got shape {c.shape}.")
+        if radius <= 0:
+            raise ValueError(f"radius must be positive, got {radius}.")
+        self.center = c
+        self.radius = float(radius)
 
     @property
     def dim(self) -> int:
         return 2
 
     def bounds(self) -> tuple[tuple[float, float], ...]:
-        raise NotImplementedError("Challenge 3: implement Disk.bounds")
+        cx, cy = (float(v) for v in self.center)
+        r = self.radius
+        return ((cx - r, cx + r), (cy - r, cy + r))
 
     def sdf(self, points: Any) -> np.ndarray:
-        raise NotImplementedError("Challenge 3: implement Disk.sdf")
+        pts = ensure_points(points, dim=2)
+        return np.linalg.norm(pts - self.center, axis=1) - self.radius
 
     def boundary_names(self) -> tuple[str, ...]:
         return ("circle",)
@@ -209,7 +193,12 @@ class Disk(Domain):
         rng: np.random.Generator | None = None,
         max_batches: int = 200,
     ) -> np.ndarray:
-        raise NotImplementedError("Challenge 3: implement Disk.sample_interior")
+        """Area-uniform sampling: r = R √u, so density does not bunch at the center."""
+        _check_n(n)
+        rng = rng or np.random.default_rng()
+        theta = rng.uniform(0.0, 2.0 * np.pi, size=n)
+        r = self.radius * np.sqrt(rng.uniform(0.0, 1.0, size=n))
+        return self.center + np.column_stack([r * np.cos(theta), r * np.sin(theta)])
 
     def sample_boundary(
         self,
@@ -217,7 +206,17 @@ class Disk(Domain):
         name: str | None = None,
         rng: np.random.Generator | None = None,
     ) -> np.ndarray:
-        raise NotImplementedError("Challenge 3: implement Disk.sample_boundary")
+        _check_n(n)
+        if name not in (None, "circle"):
+            raise ValueError(f"Unknown boundary {name!r}; expected one of {self.boundary_names()}.")
+        rng = rng or np.random.default_rng()
+        theta = rng.uniform(0.0, 2.0 * np.pi, size=n)
+        return self.center + self.radius * np.column_stack([np.cos(theta), np.sin(theta)])
 
     def to_ir_dict(self) -> dict[str, Any]:
-        raise NotImplementedError("Challenge 3: implement Disk.to_ir_dict")
+        return {
+            "type": "Disk",
+            "dim": 2,
+            "center": [float(self.center[0]), float(self.center[1])],
+            "radius": self.radius,
+        }
