@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import sympy as sp
 
+from phi import ir
 from phi.core.description import Description
 from phi.core.units import DimensionError, Q
 from phi.particle import (
@@ -86,7 +87,7 @@ class TestGauge:
             lambda q, t, p: p["B"][2] * q[0] * q[1] / 2, Description(GAUGE, "landau")
         )
         wild = B.gauge_transform(
-            lambda q, t, p: sp.sin(q[0] / p["ell"]) * p["Phi"] + p["V"] * t,
+            lambda q, t, p: ir.sin(q[0] / p["ell"]) * p["Phi"] + p["V"] * t,
             Description(GAUGE, "wild"),
             {"ell": Q(1.0, "m"), "Phi": Q(0.3, "T*m^2"), "V": Q(2.0, "V")},
         )
@@ -118,9 +119,20 @@ class TestUnits:
         assert "medium" in report.forces
 
     def test_inconsistent_potential_is_caught(self) -> None:
-        bad = ExternalPotential(lambda q, t, p: p["k"] * q.dot(q), {"k": Q(1.0, "kg/s")}, "bad")
+        r = lambda q: q - ir.ORIGIN
+        bad = ExternalPotential(lambda q, t, p: p["k"] * r(q).dot(r(q)), {"k": Q(1.0, "kg/s")}, "bad")
         with pytest.raises(DimensionError, match="bad"):
             world(3, bad).theory().check_units()
+
+    def test_positions_are_points(self) -> None:
+        """Dotting a position needs a reference point: the type system refuses q·q."""
+        with pytest.raises(ir.IRTypeError):
+            ExternalPotential(lambda q, t, p: p["k"] * q.dot(q), {"k": Q(1.0, "kg/s^2")}, "origin-free?")
+
+    def test_sympy_functions_on_ir_nodes_give_a_clear_error(self) -> None:
+        B = UniformMagnetic(Q([0, 0, 0.5], "T"))
+        with pytest.raises(ir.IRTypeError, match="phi.ir"):
+            B.gauge_transform(lambda q, t, p: sp.sin(q[0]), Description(GAUGE, "x"))
 
 
 class TestSymmetries:
@@ -270,7 +282,7 @@ class TestGaugeInvariantContent:
 
         tube = FluxTube(Q(2.0, "Wb"), Q([-1.2, 0], "m"))
         other = tube.gauge_transform(
-            lambda q, t, p: p["Phi"] * (q[0] ** 2 - sp.sin(q[1] / p["L"])) / p["L"] ** 2,
+            lambda q, t, p: p["Phi"] * (q[0] ** 2 / p["L"] ** 2 - ir.sin(q[1] / p["L"])),
             Description(GAUGE, "other"),
             {"L": Q(1.0, "m")},
         )
@@ -333,6 +345,7 @@ class TestMechanics:
         f2 = list(world(3, landau, charge=1.0).theory().forces.values())[0]
         assert sp.simplify(f1 - f2) == sp.zeros(3, 1)
 
+    @pytest.mark.slow
     def test_balance_laws(self) -> None:
         th = self._theory()
         c = sp.Matrix([1, 0, 0])

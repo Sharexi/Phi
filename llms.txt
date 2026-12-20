@@ -1,0 +1,30 @@
+# Phi
+
+> Phi is a Python library that makes physics machine-readable: physical systems are declared through their fields, and their laws, units, forces, symmetries, conserved quantities and gauge-invariant content (including topological holonomies) are derived and verified. Worlds serialize to a typed intermediate representation and to tokens for machine-learning models, with descriptors (coordinates, frames, gauges, units, meshes) kept separate from the physics.
+
+Phi is built for AI and physics together: physics-aware representations for models, verified symbolic derivation, discrete exterior calculus and computational topology, and a categorical foundation with law-tested functors.
+
+## Start here
+
+- [README](README.md): overview, examples, figures
+- [AGENTS.md](AGENTS.md): layout, commands and conventions for working in the code
+
+## Design
+
+- [The language: IR, categorical foundation, tokenization](docs/design/language.md)
+- [The point particle construction](docs/design/point_particle.md)
+- [Geometry and topology](docs/design/geometry_topology.md)
+
+## Code
+
+- [phi/particle](phi/particle): world, fields and kernel couplings, library of definitions, derived theory, symmetries, holonomies
+- [phi/ir](phi/ir): typed expression language, definitions as data, IR documents with provenance
+- [phi/tokens](phi/tokens): closed kernel vocabulary; declared (lossless) and invariant (gauge-blind) views
+- [phi/topology](phi/topology): simplicial complexes, homology, Whitney forms, harmonic forms
+- [phi/cat](phi/cat): categories, functors, natural transformations with law checks
+- [phi/viz](phi/viz): figures
+
+## Examples
+
+- [examples/particle_tour.py](examples/particle_tour.py): a charged particle; derived equation of motion, units, forces, symmetries, gauge independence
+- [examples/topology_gallery.py](examples/topology_gallery.py): homology, harmonic forms, Aharonov–Bohm holonomies, angular momentum balance

@@ -84,6 +84,31 @@ The domain also breaks symmetries: a free particle in a box keeps only time tran
 
 ![Angular momentum balance](docs/figures/angular_momentum_balance.png)
 
+## The world as data
+
+A world is made of **fields** (objects on space, such as a gravitational potential Φ_g or the electromagnetic potentials φ and A) and a particle that meets them through one of four **kernel couplings** (gravitational, potential, electromagnetic, drag). Every named field is a **definition** written as data in Phi's own typed expression language, so new physics enters without changing the code: a Yukawa potential defined in a few lines of data runs through units, forces, symmetries and documents like any built-in. A whole world is data too: a JSON document with what was **declared** (signature and domain, particle, fields) and what was **derived** (equation of motion, forces, symmetries, conserved quantities, holonomies), each with its provenance. Loading a document rebuilds the world; `verify` re-derives everything and checks the derived blocks.
+
+```python
+from phi.ir.document import to_document, from_document, verify, dumps, loads
+
+doc = to_document(world, derive=True)
+text = dumps(doc)                    # plain JSON
+assert all(verify(loads(text)).values())
+world_again = from_document(loads(text))
+```
+
+## Tokens for models
+
+A document becomes **structure tokens** over a closed kernel vocabulary (no physics names: definitions, parameters and numbers are referenced by position) plus **decorations** (every number that is data, with its dimension and scale). There are two views. The **declared** view is lossless and includes descriptors such as potentials with their gauge tags. The **invariant** view, meant for models, carries only gauge-free content: forces, symmetries, conserved quantities and holonomies. The same world written in two different gauges gives identical invariant tokens.
+
+```python
+from phi.tokens import encode, decode
+
+stream = encode(doc, "invariant")      # stream.tokens, stream.decorations
+ids = stream.ids()                      # integer ids in the kernel vocabulary
+world_again = from_document(decode(encode(doc, "declared")))
+```
+
 ## Design principles
 
 1. **Fields are the primitive; forces are derived.** Conservative and gauge fields contribute to the Lagrangian, dissipative ones (a medium) contribute a generalized force, and the equation of motion follows from the Euler–Lagrange equations.
@@ -91,7 +116,7 @@ The domain also breaks symmetries: a free particle in a box keeps only time tran
 3. **One mechanism for every choice of description.** A chart, a frame, a gauge and a mesh are all descriptions with transition maps between them. Physical content is what survives every such change, and `check_invariance` tests exactly that.
 4. **Derive, don't declare.** Units are declared once on symbols and inferred everywhere else. Symmetries and conserved quantities are computed.
 
-The full reasoning is in [`docs/design/point_particle.md`](docs/design/point_particle.md) and [`docs/design/geometry_topology.md`](docs/design/geometry_topology.md).
+The full reasoning is in [`docs/design/point_particle.md`](docs/design/point_particle.md) and [`docs/design/geometry_topology.md`](docs/design/geometry_topology.md). The design of the language itself (intermediate representation, categorical foundation, tokenization) is in [`docs/design/language.md`](docs/design/language.md).
 
 ## What is in the package
 
@@ -101,6 +126,9 @@ The full reasoning is in [`docs/design/point_particle.md`](docs/design/point_par
 | `phi.particle` | World (with an optional domain), particle and fields (uniform and Newtonian gravity, EM potentials with gauge transformations, flux tubes, harmonic traps, media); derived equation of motion; forces per field, power, angular momentum and torque; gauge-invariant content with holonomies; symmetries computed from dynamics and domain; conserved quantities; trajectories |
 | `phi.geometry` | Domains as signed distance functions (interval, box, disk) and CSG (union, intersection, difference) |
 | `phi.topology` | Simplicial complexes with sparse boundary operators; chains and cochains with d = ∂ᵀ (Stokes exact); homology with explicit integer H₁ cycles (exact sparse reduction); dual cohomology and periods (de Rham pairing); meshes with pose; Whitney map, Hodge star, Whitney mass matrix and harmonic forms; standard meshes and a grid mesher for SDF domains |
+| `phi.ir` | The intermediate representation: a typed expression language (scalars, vectors, points; dimensions; recorded dependence on origin and chart) in which every field is a definition, and JSON documents of whole worlds with declared and derived parts, provenance, and re-derivation checks |
+| `phi.tokens` | Closed kernel vocabulary; structure tokens and decorations; lossless declared view and gauge-blind invariant view; structure-of-arrays packing |
+| `phi.cat` | Categories, functors and natural transformations with law checks: the groupoid of descriptions (invariants as natural transformations), H₁ as a functor on simplicial maps, parallel transport as a functor on the path groupoid with gauge transformations as natural isomorphisms |
 | `phi.viz` | Figures of meshes, chains, cochains (1-forms as Whitney vector fields), homology, domains, trajectories and conserved quantities, in one consistent style (needs the `viz` extra) |
 | `phi.tokenizer` | PhiTok v0.1, **superseded**: it merges theory and state into one token schema. Kept for reference until tokenization is redesigned on the new IR |
 
@@ -110,7 +138,11 @@ The full reasoning is in [`docs/design/point_particle.md`](docs/design/point_par
 - Mayer–Vietoris attached to the CSG operations.
 - Walls as dynamics (reflection at the domain boundary), and 3D domains with their holonomies.
 - Non-inertial frames and curvilinear charts, with fictitious forces derived from the change of description.
-- Tokenization as two projections of the IR: theory tokens and state tokens.
+- Coordinate-free forms in the invariant view; unit-blind tokens through dimensionless groups.
+
+## For AI agents
+
+[`AGENTS.md`](AGENTS.md) describes the layout, commands and conventions for working in the code; [`llms.txt`](llms.txt) is a short map of the repository for language models.
 
 ## Development
 
@@ -118,7 +150,8 @@ The full reasoning is in [`docs/design/point_particle.md`](docs/design/point_par
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-pytest
+pytest -m "not slow"     # quick run
+pytest                   # full run
 python examples/particle_tour.py
 python examples/topology_gallery.py
 python examples/preview_geometry.py

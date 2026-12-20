@@ -1,320 +1,298 @@
-"""Fields: the primitive objects of a point-particle world.
+"""Fields and couplings: how a point particle meets the world.
 
-Fields exist independently of the particle. The particle carries couplings
-(mass, charge), and each field contributes to the dynamics through one of them:
+The world contains **fields**: objects defined on space and time, written as
+expressions of Phi's IR in the field point X and time T. They exist whether or
+not a particle is there. A particle meets them through a **coupling**, and the
+kernel has exactly four:
 
-- a conservative or gauge field adds a term to the Lagrangian;
-- a dissipative field (a medium) adds a generalized force.
+=================  ====================  ==========================================
+coupling           fields                contribution
+=================  ====================  ==========================================
+gravitational      Φ_g  (energy / mass)  L = −m Φ_g(q)
+potential          U    (energy)         L = −U(q)
+electromagnetic    φ, A                  L = −e φ(q) + e v·A(q)
+drag               u    (velocity), γ    Q = −γ (v − u(q))   (generalized force)
+=================  ====================  ==========================================
 
-Forces are never declared. They follow from the Euler–Lagrange equations.
+Each coupling evaluates its fields at the particle (X ↦ q). Forces are never
+declared: they follow from the Euler–Lagrange equations with generalized forces.
 
-Electromagnetism is written in terms of the potentials (φ, A), which are the
-primitive. They are expressed in a gauge, handled like any other choice of
-description: `ElectromagneticPotential.gauge_transform` moves to another gauge,
-and the dynamics do not change.
+Every named field (`UniformGravity`, `FluxTube`, ...) is a **definition** in
+`phi.particle.library`: data, carried by IR documents so that a model can
+unfold any name into kernel terms. Potentials are descriptors (§6.4 of
+`docs/design/language.md`): Φ_g is defined up to a constant and (φ, A) up to a
+gauge transformation, which `gauge_transform` performs with the kernel's own
+operators, A → A + grad λ, φ → φ − ∂ₜλ.
 """
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 
 import sympy as sp
 
 from phi.core.description import Description, DescriptionKind
 from phi.core.units import (
-    ACCELERATION,
+    ENERGY,
     LENGTH,
-    MASS,
+    MASS as MASS_DIM,
     TIME,
     VELOCITY,
+    ELECTRIC_POTENTIAL,
+    MAGNETIC_FIELD,
     Dimension,
     Quantity,
 )
+from phi.ir import expr as E
+from phi.ir.definitions import COUPLINGS
+from phi.ir.expr import CHARGE, MASS, Q, T, V, X, Node, Type, infer
 from phi.particle.signature import Signature
 
 GAUGE = DescriptionKind("gauge")
 
-#: Builds a scalar expression from (position, time, parameters).
-ScalarBuilder = Callable[[sp.Matrix, sp.Symbol, Mapping[str, sp.Expr]], sp.Expr]
-#: Builds a vector expression from (position, time, parameters).
-VectorBuilder = Callable[[sp.Matrix, sp.Symbol, Mapping[str, sp.Expr]], sp.Matrix]
+#: A builder receives (field point, time, parameters) as IR nodes and returns an IR node.
+Builder = Callable[[Node, Node, Mapping[str, Node]], Node]
+
+#: Which fields each coupling reads, with their kind and dimension.
+FIELD_SLOTS: dict[str, dict[str, tuple[str, Dimension]]] = {
+    "gravitational": {"Phi_g": ("scalar", ENERGY / MASS_DIM)},
+    "potential": {"U": ("scalar", ENERGY)},
+    "electromagnetic": {"phi": ("scalar", ELECTRIC_POTENTIAL), "A": ("vector", MAGNETIC_FIELD * LENGTH)},
+    "drag": {"u": ("vector", VELOCITY)},
+}
+#: Which particle coupling constant each coupling needs.
+NEEDS = {"gravitational": "mass", "potential": None, "electromagnetic": "charge", "drag": None}
 
 
 @dataclass(frozen=True)
 class Contribution:
-    """What one field adds to the dynamics."""
+    """What one field adds to the dynamics, expanded in Cartesian components."""
 
     name: str
     lagrangian: sp.Expr
     force: sp.Matrix
     potentials: tuple[sp.Expr, sp.Matrix] | None = None
+    params: Mapping[str, object] | None = None  # parameter name -> declared symbol (or column of symbols)
 
 
-class Field(ABC):
-    """A field in the world.
+@dataclass(frozen=True, eq=False)
+class Field:
+    """Fields in the world, and the kernel coupling through which the particle feels them.
 
     Attributes:
-        coupling: The particle coupling the field acts through ("mass",
-            "charge"), or None for a field that couples directly.
-    """
-
-    coupling: str | None = None
-    name: str = "field"
-
-    @abstractmethod
-    def contribute(self, sig: Signature, couplings: Mapping[str, sp.Symbol]) -> Contribution:
-        """Declare parameters in `sig` and return this field's contribution."""
-
-    def _zero_force(self, sig: Signature) -> sp.Matrix:
-        return sp.zeros(sig.dim, 1)
-
-
-def _declare_all(
-    sig: Signature, params: Mapping[str, Quantity], dims: Mapping[str, Dimension] | None = None
-) -> dict[str, sp.Expr]:
-    dims = dims or {}
-    return {name: sig.declare(name, qty, dims.get(name)) for name, qty in params.items()}
-
-
-class UniformGravity(Field):
-    """A uniform gravitational field g. Couples through the mass: L = m g·q."""
-
-    coupling = "mass"
-    name = "uniform gravity"
-
-    def __init__(self, g: Quantity) -> None:
-        self.g = g
-
-    def contribute(self, sig: Signature, couplings: Mapping[str, sp.Symbol]) -> Contribution:
-        g = sig.declare("g", self.g, ACCELERATION)
-        return Contribution(self.name, couplings["mass"] * g.dot(sig.q), self._zero_force(sig))
-
-
-class NewtonianGravity(Field):
-    """The field of a point mass M at `center`: φ = −GM / |q − center|.
-
-    Couples through the mass: L = −m φ.
-    """
-
-    coupling = "mass"
-    name = "Newtonian gravity"
-
-    def __init__(self, GM: Quantity, center: Quantity) -> None:
-        self.GM = GM
-        self.center = center
-
-    def contribute(self, sig: Signature, couplings: Mapping[str, sp.Symbol]) -> Contribution:
-        GM = sig.declare("GM", self.GM, LENGTH**3 / TIME**2, positive=True)
-        c = sig.declare("c", self.center, LENGTH)
-        r = sp.sqrt(sum((sig.q - c).applyfunc(lambda e: e**2)))
-        return Contribution(self.name, couplings["mass"] * GM / r, self._zero_force(sig))
-
-
-class ExternalPotential(Field):
-    """A potential energy U(q, t) acting directly on the particle: L = −U.
-
-    Args:
-        U: Builder returning U from (position, time, parameters).
-        params: Parameters used by `U`, by name.
         name: Label for reports.
+        definition: The definition it instantiates (see `phi.particle.library`), or "inline".
+        coupling: One of the kernel couplings: "gravitational", "potential",
+            "electromagnetic", "drag".
+        params: Parameter values by name.
+        fields: World fields by slot name, as expressions in X (field point) and T.
+        points: Names of parameters that are positions (points).
+        positive: Names of scalar parameters known to be positive.
+        gauge: For potentials, the gauge they are written in.
     """
 
-    coupling = None
+    name: str
+    definition: str
+    coupling: str
+    params: Mapping[str, Quantity]
+    fields: Mapping[str, Node]
+    points: frozenset[str] = frozenset()
+    positive: frozenset[str] = frozenset()
+    gauge: Description | None = None
 
-    def __init__(
-        self,
-        U: ScalarBuilder,
-        params: Mapping[str, Quantity] | None = None,
-        name: str = "external potential",
-    ) -> None:
-        self.U = U
-        self.params = dict(params or {})
-        self.name = name
+    def __post_init__(self) -> None:
+        if self.coupling not in COUPLINGS:
+            raise ValueError(f"Unknown coupling {self.coupling!r}; the kernel has {COUPLINGS}.")
+        object.__setattr__(self, "params", dict(self.params))
+        object.__setattr__(self, "fields", dict(self.fields))
+        object.__setattr__(self, "points", frozenset(self.points))
+        object.__setattr__(self, "positive", frozenset(self.positive))
+        slots = FIELD_SLOTS[self.coupling]
+        unknown = set(self.fields) - set(slots)
+        if unknown:
+            raise ValueError(f"{self.name}: the {self.coupling} coupling has no fields {sorted(unknown)}.")
+        if self.coupling == "drag" and "gamma" not in self.params:
+            raise ValueError("The drag coupling needs a parameter 'gamma'.")
+        types = self.types()
+        for slot, node in self.fields.items():
+            if E.symbols(node) & {"q", "v"}:
+                raise E.IRTypeError(f"{self.name}: a field lives on space; write it in X and T, not in q or v.")
+            ty = infer(node, types, check_dimensions=False)  # kinds now; dimensions in check_types / check_units
+            if ty.kind != slots[slot][0]:
+                raise E.IRTypeError(f"{self.name}: field {slot} must be a {slots[slot][0]}, got a {ty.kind}.")
+
+    # -- types -----------------------------------------------------------
+
+    def types(self) -> dict[str, Type]:
+        out = dict(E.BASE_TYPES)
+        for name, qty in self.params.items():
+            kind = "scalar" if qty.shape == () else ("point" if name in self.points else "vector")
+            out[name] = Type(kind, qty.dimension)
+        return out
+
+    def check_types(self) -> None:
+        """Full type check of every field, dimensions included."""
+        for slot, node in self.fields.items():
+            ty = infer(node, self.types(), check_dimensions=True)
+            want = FIELD_SLOTS[self.coupling][slot][1]
+            if ty.dimension != want:
+                raise E.DimensionError(f"{self.name}: field {slot} has dimension [{ty.dimension}], expected [{want}].")
+
+    @property
+    def couples_through(self) -> str | None:
+        """The particle coupling constant this field needs ("mass", "charge" or None)."""
+        return NEEDS[self.coupling]
+
+    # -- the coupling, as IR -------------------------------------------
+
+    def at_particle(self, slot: str) -> Node | None:
+        """A field evaluated at the particle: X ↦ q."""
+        node = self.fields.get(slot)
+        return None if node is None else E.substitute(node, {"x": Q})
+
+    @cached_property
+    def lagrangian(self) -> Node | None:
+        c = self.coupling
+        if c == "gravitational":
+            return -MASS * self.at_particle("Phi_g")
+        if c == "potential":
+            return -self.at_particle("U")
+        if c == "electromagnetic":
+            terms = []
+            if "phi" in self.fields:
+                terms.append(-CHARGE * self.at_particle("phi"))
+            if "A" in self.fields:
+                terms.append(CHARGE * V.dot(self.at_particle("A")))
+            return E.add(*terms) if len(terms) > 1 else (terms[0] if terms else None)
+        return None
+
+    @cached_property
+    def force(self) -> Node | None:
+        if self.coupling != "drag":
+            return None
+        gamma = E.param("gamma")
+        return -gamma * (V - self.at_particle("u")) if "u" in self.fields else -gamma * V
+
+    @property
+    def phi(self) -> Node | None:
+        return self.fields.get("phi")
+
+    @property
+    def A(self) -> Node | None:
+        return self.fields.get("A")
+
+    # -- contribution ----------------------------------------------------
 
     def contribute(self, sig: Signature, couplings: Mapping[str, sp.Symbol]) -> Contribution:
-        p = _declare_all(sig, self.params)
-        return Contribution(self.name, -self.U(sig.q, sig.t, p), self._zero_force(sig))
+        """Declare parameters in `sig` and expand the coupling in Cartesian components."""
+        env: dict[str, object] = {"q": sig.q, "x": sig.q, "v": sig.v, "t": sig.t,
+                                  "m": couplings.get("mass"), "charge": couplings.get("charge")}
+        declared = {}
+        for name, qty in self.params.items():
+            env[name] = declared[name] = sig.declare(name, qty, positive=name in self.positive)
 
+        def expand(node: Node | None, vector: bool = False):
+            if node is None:
+                return sp.zeros(sig.dim, 1) if vector else sp.Integer(0)
+            return E.to_sympy(node, env, sig.dim, sig.q, sig.t)
 
-def HarmonicTrap(k: Quantity, center: Quantity) -> ExternalPotential:
-    """An isotropic harmonic trap: U = ½ k |q − center|²."""
+        potentials = None
+        if self.coupling == "electromagnetic":
+            potentials = (sp.sympify(expand(self.at_particle("phi"))), sp.Matrix(expand(self.at_particle("A"), True)))
+        label = self.name if self.gauge is None else f"{self.name} [{self.gauge.name} gauge]"
+        return Contribution(label, sp.sympify(expand(self.lagrangian)), sp.Matrix(expand(self.force, True)),
+                            potentials, declared)
 
-    def U(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Expr:
-        d = q - p["x0"]
-        return sp.Rational(1, 2) * p["k"] * d.dot(d)
-
-    return ExternalPotential(U, {"k": k, "x0": center}, name="harmonic trap")
-
-
-class ElectromagneticPotential(Field):
-    """Electromagnetic potentials (φ, A) in a given gauge.
-
-    Couples through the charge: L = −q φ + q v·A. E and B are derived.
-
-    Args:
-        phi: Builder for the scalar potential φ.
-        A: Builder for the vector potential A.
-        params: Parameters used by the builders.
-        gauge: The gauge the potentials are written in.
-        name: Label for reports.
-    """
-
-    coupling = "charge"
-
-    def __init__(
-        self,
-        phi: ScalarBuilder,
-        A: VectorBuilder,
-        params: Mapping[str, Quantity] | None = None,
-        gauge: Description | None = None,
-        name: str = "electromagnetic potential",
-    ) -> None:
-        self.phi = phi
-        self.A = A
-        self.params = dict(params or {})
-        self.gauge = gauge or Description(GAUGE, "given")
-        self.name = name
-
-    def potentials(
-        self, sig: Signature, p: Mapping[str, sp.Expr]
-    ) -> tuple[sp.Expr, sp.Matrix]:
-        phi = sp.sympify(self.phi(sig.q, sig.t, p))
-        A = sp.Matrix(self.A(sig.q, sig.t, p))
-        if A.shape != (sig.dim, 1):
-            raise ValueError(f"A must be a {sig.dim}-vector, got shape {A.shape}.")
-        return phi, A
-
-    def contribute(self, sig: Signature, couplings: Mapping[str, sp.Symbol]) -> Contribution:
-        p = _declare_all(sig, self.params)
-        phi, A = self.potentials(sig, p)
-        q = couplings["charge"]
-        return Contribution(
-            f"{self.name} [{self.gauge.name} gauge]",
-            -q * phi + q * sig.v.dot(A),
-            self._zero_force(sig),
-            potentials=(phi, A),
-        )
+    # -- gauge -----------------------------------------------------------
 
     def gauge_transform(
         self,
-        lam: ScalarBuilder,
+        lam: Builder,
         gauge: Description,
         params: Mapping[str, Quantity] | None = None,
-    ) -> ElectromagneticPotential:
-        """The same field in another gauge: φ → φ − ∂ₜλ, A → A + ∇λ."""
+        points: Iterable[str] = (),
+    ) -> Field:
+        """The same field in another gauge: φ → φ − ∂ₜλ, A → A + grad λ.
+
+        `lam` receives (field point, time, parameters) as IR nodes.
+        """
+        if self.coupling != "electromagnetic":
+            raise ValueError("Only electromagnetic potentials have a gauge.")
         if gauge.kind != GAUGE:
             raise ValueError(f"{gauge} is not a gauge description.")
-
-        def phi(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Expr:
-            return self.phi(q, t, p) - sp.diff(lam(q, t, p), t)
-
-        def A(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Matrix:
-            L = lam(q, t, p)
-            return sp.Matrix(self.A(q, t, p)) + sp.Matrix([sp.diff(L, s) for s in q])
-
         merged = {**self.params, **dict(params or {})}
-        return ElectromagneticPotential(phi, A, merged, gauge, self.name)
+        L = lam(X, T, {n: E.param(n) for n in merged})
+        phi = -E.ddt(L) if self.phi is None else self.phi - E.ddt(L)
+        A = E.grad(L) if self.A is None else self.A + E.grad(L)
+        return Field(self.name, self.definition, "electromagnetic", merged, {"phi": phi, "A": A},
+                     self.points | set(points), self.positive, gauge)
 
 
-def UniformElectric(E: Quantity) -> ElectromagneticPotential:
-    """A uniform electric field, written as φ = −E·q, A = 0."""
-
-    def phi(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Expr:
-        return -p["E"].dot(q)
-
-    def A(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Matrix:
-        return sp.zeros(q.shape[0], 1)
-
-    return ElectromagneticPotential(
-        phi, A, {"E": E}, Description(GAUGE, "standard"), "uniform electric field"
-    )
+# ----------------------------------------------------------------------
+# Inline (user-written) fields
+# ----------------------------------------------------------------------
 
 
-def UniformMagnetic(B: Quantity) -> ElectromagneticPotential:
-    """A uniform magnetic field in the symmetric gauge.
+def ExternalPotential(
+    U: Builder,
+    params: Mapping[str, Quantity] | None = None,
+    name: str = "external potential",
+    points: Iterable[str] = (),
+) -> Field:
+    """A potential energy U(X, T) felt directly by the particle: L = −U(q).
 
-    In 3D, B is a vector and A = ½ B × q. In 2D, B is a scalar (the component
-    out of the plane) and A = ½ B (−y, x).
+    `U` receives (field point, time, parameters) as IR nodes and returns a scalar node.
     """
-
-    def phi(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Expr:
-        return sp.Integer(0)
-
-    def A(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Matrix:
-        if q.shape[0] == 3:
-            return sp.Rational(1, 2) * p["B"].cross(q)
-        if q.shape[0] == 2:
-            return sp.Rational(1, 2) * p["B"] * sp.Matrix([-q[1], q[0]])
-        raise ValueError("A magnetic field needs a 2D or 3D world.")
-
-    return ElectromagneticPotential(
-        phi, A, {"B": B}, Description(GAUGE, "symmetric"), "uniform magnetic field"
-    )
+    params = dict(params or {})
+    return Field(name, "inline", "potential", params, {"U": U(X, T, {n: E.param(n) for n in params})},
+                 frozenset(points))
 
 
-def FluxTube(flux: Quantity, center: Quantity) -> ElectromagneticPotential:
-    """An infinitely thin solenoid carrying magnetic flux Φ, through `center`.
-
-    In 2D the tube is a point; in 3D it is the line through `center` parallel
-    to z. Outside it, B = 0 but A = Φ/(2π) dθ is not exact: its holonomy around
-    the tube is Φ. This is the Aharonov–Bohm configuration. The tube itself
-    must lie outside the particle's domain (e.g. inside a hole carved out of it).
-    """
-
-    def phi(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Expr:
-        return sp.Integer(0)
-
-    def A(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Matrix:
-        if q.shape[0] not in (2, 3):
-            raise ValueError("A flux tube needs a 2D or 3D world.")
-        c = p["x0"]
-        dx, dy = q[0] - c[0], q[1] - c[1]
-        rho2 = dx**2 + dy**2
-        k = p["Phi"] / (2 * sp.pi * rho2)
-        comps = [-k * dy, k * dx] + ([sp.Integer(0)] if q.shape[0] == 3 else [])
-        return sp.Matrix(comps)
-
-    return ElectromagneticPotential(
-        phi, A, {"Phi": flux, "x0": center}, Description(GAUGE, "azimuthal"), "flux tube"
-    )
+def ElectromagneticPotential(
+    phi: Builder | None,
+    A: Builder | None,
+    params: Mapping[str, Quantity] | None = None,
+    gauge: Description | None = None,
+    name: str = "electromagnetic potential",
+    points: Iterable[str] = (),
+) -> Field:
+    """Electromagnetic potentials (φ, A) in a given gauge, from builders of IR nodes in (X, T)."""
+    params = dict(params or {})
+    p = {n: E.param(n) for n in params}
+    fields = {}
+    if phi is not None:
+        fields["phi"] = phi(X, T, p)
+    if A is not None:
+        fields["A"] = A(X, T, p)
+    return Field(name, "inline", "electromagnetic", params, fields, frozenset(points),
+                 gauge=gauge or Description(GAUGE, "given"))
 
 
-class Medium(Field):
-    """A medium moving with uniform velocity u, producing linear drag.
-
-    Dissipative, so it contributes a generalized force: Q = −γ (v − u).
-    The medium's velocity picks out a rest frame, which is why it breaks boosts.
-    """
-
-    coupling = None
-    name = "medium"
-
-    def __init__(self, gamma: Quantity, velocity: Quantity | None = None) -> None:
-        self.gamma = gamma
-        self.velocity = velocity
-
-    def contribute(self, sig: Signature, couplings: Mapping[str, sp.Symbol]) -> Contribution:
-        gamma = sig.declare("gamma", self.gamma, MASS / TIME, positive=True)
-        if self.velocity is None:
-            u = sp.zeros(sig.dim, 1)
-        else:
-            u = sig.declare("u", self.velocity, VELOCITY)
-        return Contribution(self.name, sp.Integer(0), -gamma * (sig.v - u))
-
+# Named definitions live in the library; re-exported here for convenience.
+from phi.particle.library import (  # noqa: E402
+    FluxTube,
+    HarmonicTrap,
+    Medium,
+    NewtonianGravity,
+    UniformElectric,
+    UniformGravity,
+    UniformMagnetic,
+)
 
 __all__ = [
+    "FIELD_SLOTS",
     "GAUGE",
     "Contribution",
     "ElectromagneticPotential",
     "ExternalPotential",
     "Field",
+    "FluxTube",
     "HarmonicTrap",
     "Medium",
     "NewtonianGravity",
     "UniformElectric",
     "UniformGravity",
     "UniformMagnetic",
-    "FluxTube",
 ]

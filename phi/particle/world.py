@@ -83,9 +83,10 @@ class World:
             couplings["charge"] = charge
         contributions = []
         for field in self.fields:
-            if field.coupling is not None and field.coupling not in couplings:
+            need = field.couples_through
+            if need is not None and need not in couplings:
                 raise ValueError(
-                    f"{field.name} couples through the particle's {field.coupling}, "
+                    f"{field.name} couples through the particle's {need}, "
                     f"which was not given."
                 )
             contributions.append(field.contribute(sig, couplings))
