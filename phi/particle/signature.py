@@ -11,6 +11,7 @@ import sympy as sp
 
 from phi.core.description import Description
 from phi.core.units import LENGTH, TIME, VELOCITY, Dimension, Quantity
+from phi.geometry.base import Domain
 
 AXES = "xyz"
 
@@ -21,6 +22,9 @@ class Signature:
     Attributes:
         dim: Dimension of space (1, 2 or 3).
         frame: The frame description the coordinates are expressed in.
+        domain: The region of space the particle lives in, or None for all of
+            space. Its topology belongs to the signature: it decides which
+            loops cannot be contracted, and so which holonomies are physical.
         t: Time.
         q: Position coordinates, a column matrix.
         v: Velocity coordinates, a column matrix.
@@ -28,11 +32,14 @@ class Signature:
         values: Exact numerical value of every declared parameter symbol.
     """
 
-    def __init__(self, dim: int, frame: Description) -> None:
+    def __init__(self, dim: int, frame: Description, domain: Domain | None = None) -> None:
         if dim not in (1, 2, 3):
             raise ValueError(f"Space must have dimension 1, 2 or 3, got {dim}.")
+        if domain is not None and domain.dim != dim:
+            raise ValueError(f"A {domain.dim}D domain cannot hold a {dim}D world.")
         self.dim = dim
         self.frame = frame
+        self.domain = domain
         self.t = sp.Symbol("t", real=True)
         self.q = sp.Matrix([sp.Symbol(a, real=True) for a in AXES[:dim]])
         self.v = sp.Matrix([sp.Symbol(f"v_{a}", real=True) for a in AXES[:dim]])

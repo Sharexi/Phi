@@ -4,7 +4,7 @@
 
 The long-term goal is a representation of physics that a model can work with directly: laws, symmetries and states as structured objects, with the parts that depend on a choice of description (coordinates, frame, gauge, mesh) kept explicit and separate from the physics itself.
 
-Version 0.1 builds the first construction end to end: **one Newtonian point particle in external fields**.
+Version 0.1 built the first construction end to end: **one Newtonian point particle in external fields**. Work since then adds the **topology layer** (simplicial complexes, chains, cochains, homology, harmonic forms) and a **visualization module**.
 
 ## Example
 
@@ -41,6 +41,49 @@ Conserved quantities:
 
 Nothing in that report was written by hand. The symmetry algebra is computed as the subalgebra of the Galilei algebra that leaves the equation of motion invariant, and each conserved quantity is built with Noether's theorem and then checked along the dynamics. See `examples/particle_tour.py` for the full run, including a gauge change that leaves the dynamics unchanged.
 
+## Topology from the geometry
+
+Domains built by CSG get a combinatorial face, and their topology is computed, never declared. Carving two disks out of a box produces two independent loops:
+
+![Homology of a box with two holes](docs/figures/homology_two_holes.png)
+
+From the homology, the dual cohomology basis follows, and with the metric inner product of Whitney forms each class gets its harmonic representative. On an annulus, asking only for a flat potential with holonomy 1 around the hole returns the Aharonov–Bohm potential A = dθ/2π, |A| = 1/(2πr), converging at first order as the mesh is refined:
+
+![A flat U(1) potential on an annulus](docs/figures/aharonov_bohm_annulus.png)
+
+```python
+from phi.geometry import Box2D, Disk
+from phi.topology import grid_mesh, homology, whitney_mass_1
+from phi.viz import plot_homology, plot_cochain
+
+mesh = grid_mesh(Box2D((0, 4), (0, 2)) - Disk((1, 1), 0.45) - Disk((3, 1), 0.45), 48)
+H = homology(mesh.complex)            # Betti numbers (1, 2, 0), explicit integer cycles
+omega = H.harmonic_dual(whitney_mass_1(mesh))
+plot_homology(mesh, H)
+plot_cochain(mesh, omega[0])           # drawn as the vector field of its Whitney form
+```
+
+All figures are produced by `examples/topology_gallery.py`.
+
+## The particle meets the topology
+
+The region a particle lives in is part of its world's signature. Its topology decides which loops cannot be contracted, and so what the gauge-invariant content of the electromagnetic potential is: the field strengths **and** the holonomies ∮A around the domain's loops. Next to two thin solenoids, E and B vanish everywhere the particle can go, the particle feels no force, and yet the holonomies carry the enclosed fluxes, unchanged by any gauge transformation:
+
+![Aharonov–Bohm data of two flux tubes](docs/figures/flux_tubes_holonomy.png)
+
+```python
+from phi.particle import World, FluxTube, gauge_invariant_content
+
+world = World(2, domain=Box2D((-3, 3), (-2, 2)) - Disk((-1.2, 0), 0.5) - Disk((1.2, 0), 0.5))
+world.particle(Q(1.0, "kg"), Q(1.0, "C"))
+world.add(FluxTube(Q(2.0, "Wb"), Q([-1.2, 0], "m"))).add(FluxTube(Q(-0.5, "Wb"), Q([1.2, 0], "m")))
+print(gauge_invariant_content(world.theory()))   # E = 0, B = 0, holonomies ±2 Wb and ±0.5 Wb
+```
+
+The domain also breaks symmetries: a free particle in a box keeps only time translation, in an annulus it keeps the rotation about the annulus' centre. And the mechanics of the point particle is complete: the force of each field (derived, e.g. the Lorentz force from the potentials), power, angular momentum about any point and torque, with dL/dt = τ and dT/dt = P verified symbolically and along trajectories:
+
+![Angular momentum balance](docs/figures/angular_momentum_balance.png)
+
 ## Design principles
 
 1. **Fields are the primitive; forces are derived.** Conservative and gauge fields contribute to the Lagrangian, dissipative ones (a medium) contribute a generalized force, and the equation of motion follows from the Euler–Lagrange equations.
@@ -50,19 +93,22 @@ Nothing in that report was written by hand. The symmetry algebra is computed as 
 
 The full reasoning is in [`docs/design/point_particle.md`](docs/design/point_particle.md) and [`docs/design/geometry_topology.md`](docs/design/geometry_topology.md).
 
-## What is in 0.1
+## What is in the package
 
 | Package | Contents |
 | :--- | :--- |
 | `phi.core` | Descriptions, transitions and atlases (frames, gauges, ...); rigid motions; dimensions, quantities and dimensional analysis of symbolic expressions |
-| `phi.particle` | World, particle and fields (uniform and Newtonian gravity, EM potentials with gauge transformations, harmonic traps, media); derived equation of motion; computed symmetries and conserved quantities; trajectories |
+| `phi.particle` | World (with an optional domain), particle and fields (uniform and Newtonian gravity, EM potentials with gauge transformations, flux tubes, harmonic traps, media); derived equation of motion; forces per field, power, angular momentum and torque; gauge-invariant content with holonomies; symmetries computed from dynamics and domain; conserved quantities; trajectories |
 | `phi.geometry` | Domains as signed distance functions (interval, box, disk) and CSG (union, intersection, difference) |
+| `phi.topology` | Simplicial complexes with sparse boundary operators; chains and cochains with d = ∂ᵀ (Stokes exact); homology with explicit integer H₁ cycles (exact sparse reduction); dual cohomology and periods (de Rham pairing); meshes with pose; Whitney map, Hodge star, Whitney mass matrix and harmonic forms; standard meshes and a grid mesher for SDF domains |
+| `phi.viz` | Figures of meshes, chains, cochains (1-forms as Whitney vector fields), homology, domains, trajectories and conserved quantities, in one consistent style (needs the `viz` extra) |
 | `phi.tokenizer` | PhiTok v0.1, **superseded**: it merges theory and state into one token schema. Kept for reference until tokenization is redesigned on the new IR |
 
 ## Roadmap
 
-- Geometry and topology: simplicial complexes alongside SDFs, forms and chains, homology, with Stokes, de Rham, Whitney and Mayer–Vietoris as explicit maps.
-- Holonomies and the full gauge-invariant content of A on domains with holes.
+- A boundary-fitted mesher in place of the grid mesher.
+- Mayer–Vietoris attached to the CSG operations.
+- Walls as dynamics (reflection at the domain boundary), and 3D domains with their holonomies.
 - Non-inertial frames and curvilinear charts, with fictitious forces derived from the change of description.
 - Tokenization as two projections of the IR: theory tokens and state tokens.
 
@@ -74,5 +120,6 @@ python -m venv .venv
 pip install -e ".[dev]"
 pytest
 python examples/particle_tour.py
+python examples/topology_gallery.py
 python examples/preview_geometry.py
 ```

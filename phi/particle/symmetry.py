@@ -17,6 +17,12 @@ of motion q̈ = a(t, q, v) is invariant under such a generator iff
 The condition is linear in (τ, ω, u, c), so the symmetry algebra is the null
 space of a linear map. It is found numerically by sampling and every resulting
 generator is then checked again.
+
+If the world has a domain, a symmetry must also map the domain to itself. On
+its boundary, with outward normal n (from the signed distance function), that
+means n·(ω×q + c) = 0 and n·u = 0: a domain at rest breaks every boost that
+is not parallel to its boundary everywhere, and its shape breaks the
+translations and rotations it does not share.
 """
 
 from __future__ import annotations
@@ -203,6 +209,24 @@ def _close_to_zero(values: np.ndarray, scale: np.ndarray) -> bool:
     return bool(np.all(np.abs(values) <= 1e-7 * (1.0 + scale)))
 
 
+def _domain_rows(theory: Theory, gal: _Galilei, points: np.ndarray) -> np.ndarray:
+    """Linear conditions for a generator to preserve the domain, at boundary points."""
+    domain = theory.sig.domain
+    d, nw = gal.dim, _rotation_count(gal.dim)
+    normals = domain.normal(points)
+    rows = []
+    for p, n in zip(points, normals):
+        rot = np.zeros(nw)
+        if d == 3:
+            for k in range(3):
+                rot[k] = n @ np.cross(np.eye(3)[k], p)
+        elif d == 2:
+            rot[0] = n @ np.array([-p[1], p[0]])
+        rows.append(np.concatenate([[0.0], rot, np.zeros(d), n]))  # n·(ω×p + c) = 0
+        rows.append(np.concatenate([[0.0], np.zeros(nw), n, np.zeros(d)]))  # n·u = 0
+    return np.array(rows)
+
+
 def _symmetry_generators(theory: Theory, gal: _Galilei, rng: np.random.Generator) -> list[Generator]:
     cond = gal.condition(theory.sig.substitute(theory.acceleration))
     columns = [theory.numeric(sp.diff(cond, p)) for p in gal.params]
@@ -210,10 +234,21 @@ def _symmetry_generators(theory: Theory, gal: _Galilei, rng: np.random.Generator
     M = np.vstack(
         [np.column_stack([col(t, q, v) for col in columns]) for t, q, v in states]
     )
+    if theory.sig.domain is not None:
+        boundary = theory.sig.domain.sample_boundary(80, rng=rng)
+        D = _domain_rows(theory, gal, boundary)
+        dyn_scale = max(1.0, float(np.abs(M).max()) if M.size else 1.0)
+        M = np.vstack([M, D * dyn_scale])
     norms = np.linalg.norm(M, axis=0)
-    scale = np.where(norms > 0, norms, 1.0)
+    # Columns that are zero up to round-off (or up to the ~1e-10 error of SDF normals)
+    # are exactly zero: normalizing them would amplify noise into a fake constraint.
+    negligible = norms <= 1e-8 * max(1.0, float(norms.max()) if norms.size else 1.0)
+    M[:, negligible] = 0.0
+    scale = np.where(negligible, 1.0, norms)
     _, s, vt = np.linalg.svd(M / scale, full_matrices=True)
-    rank = int(np.sum(s > 1e-8 * max(1.0, s.max() if s.size else 1.0)))
+    # Domain normals come from finite differences of the SDF (error ~1e-10), so the
+    # threshold sits well above that and far below any genuine constraint.
+    rank = int(np.sum(s > 1e-7 * max(1.0, s.max() if s.size else 1.0)))
     null = vt[rank:] / scale
     if null.shape[0] == 0:
         return []
@@ -221,13 +256,21 @@ def _symmetry_generators(theory: Theory, gal: _Galilei, rng: np.random.Generator
 
     # Check every generator again on fresh samples.
     fresh = _sample_states(theory, 20, rng)
+    fresh_boundary = (
+        _domain_rows(theory, gal, theory.sig.domain.sample_boundary(40, rng=rng))
+        if theory.sig.domain is not None
+        else None
+    )
     gens = []
     for row in basis:
         gen = gal.generator(row)
         sub = gal.substitution(gen)
         f = theory.numeric(cond.subs(sub))
-        if all(_close_to_zero(f(t, q, v), np.zeros(1)) for t, q, v in fresh):
-            gens.append(gen)
+        if not all(_close_to_zero(f(t, q, v), np.zeros(1)) for t, q, v in fresh):
+            continue
+        if fresh_boundary is not None and not _close_to_zero(fresh_boundary @ gen.vector, np.zeros(1)):
+            continue
+        gens.append(gen)
     return gens
 
 

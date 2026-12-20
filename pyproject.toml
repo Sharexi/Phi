@@ -4,17 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phi-physics"
-version = "0.1.0"
+version = "0.1.1"
 description = "Machine-readable physics: fields, laws and symmetries as verified, description-independent structures."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",
+    "scipy>=1.11",
     "sympy>=1.12",
 ]
 
 [project.optional-dependencies]
+viz = [
+    "matplotlib>=3.8",
+]
 dev = [
+    "matplotlib>=3.8",
     "pytest>=8.0",
 ]
 

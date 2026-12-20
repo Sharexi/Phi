@@ -31,6 +31,13 @@ def main() -> None:
 
     print("\n" + str(theory.check_units()))
 
+    print("\nForce of each field (derived, gauge-free):")
+    for name, F in theory.forces.items():
+        print(f"  {name}: {list(F)}")
+    print("Angular momentum about the origin: L =", list(theory.angular_momentum()))
+    print("Torque about the origin:           τ =", list(theory.torque()))
+    print("Power of the magnetic force:", theory.power(next(n for n in theory.forces if "magnetic" in n)))
+
     print("\n" + str(symmetries(theory)))
 
     # The same field in another gauge gives the same dynamics.

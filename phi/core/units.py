@@ -100,6 +100,7 @@ ENERGY = FORCE * LENGTH
 CHARGE = CURRENT * TIME
 ELECTRIC_POTENTIAL = ENERGY / CHARGE
 MAGNETIC_FIELD = FORCE / (CHARGE * VELOCITY)
+MAGNETIC_FLUX = MAGNETIC_FIELD * LENGTH**2
 
 #: Coherent SI units (no prefixes): name -> dimension.
 UNITS: dict[str, Dimension] = {
@@ -120,6 +121,7 @@ UNITS: dict[str, Dimension] = {
     "C": CHARGE,
     "V": ELECTRIC_POTENTIAL,
     "T": MAGNETIC_FIELD,
+    "Wb": MAGNETIC_FIELD * LENGTH**2,
 }
 
 _FACTOR = re.compile(r"^([A-Za-z]+|1)(?:\^\(?(-?\d+(?:/\d+)?)\)?)?$")

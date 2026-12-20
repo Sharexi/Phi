@@ -17,6 +17,7 @@ from phi.particle.fields import (
     ElectromagneticPotential,
     ExternalPotential,
     Field,
+    FluxTube,
     HarmonicTrap,
     Medium,
     NewtonianGravity,
@@ -24,6 +25,7 @@ from phi.particle.fields import (
     UniformGravity,
     UniformMagnetic,
 )
+from phi.particle.gauge import GaugeInvariantContent, gauge_invariant_content, line_integral
 from phi.particle.signature import Signature
 from phi.particle.symmetry import ConservedQuantity, Generator, SymmetryReport, symmetries
 from phi.particle.theory import Theory, UnitReport
@@ -37,6 +39,8 @@ __all__ = [
     "ElectromagneticPotential",
     "ExternalPotential",
     "Field",
+    "FluxTube",
+    "GaugeInvariantContent",
     "Generator",
     "HarmonicTrap",
     "Medium",
@@ -52,5 +56,7 @@ __all__ = [
     "UniformMagnetic",
     "UnitReport",
     "World",
+    "gauge_invariant_content",
+    "line_integral",
     "symmetries",
 ]

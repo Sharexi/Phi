@@ -1,6 +1,6 @@
 # Design: Geometry and Topology
 
-**Status:** Draft
+**Status:** Draft; first scope partly implemented in `phi/topology` (see §10)
 **Scope:** The geometric and topological layer that every Phi construction stands on. First consumer: the Newtonian point particle (`point_particle.md`).
 
 ---
@@ -172,3 +172,23 @@ The last two rows matter for the point particle even without electromagnetism: w
 2. Resolution: how does a user choose it, and how is the invariance of the computed topology under refinement guaranteed and reported?
 3. Library: build homology computation from scratch (Smith normal form over ℤ, rank over ℝ) for clarity, or depend on an existing package?
 4. Should 3D primitives (box, ball, cylinder, torus) be added now, since a solenoid-in-a-box needs a 3D domain, or should the first AB-style example be the 2D analogue (a disk removed from a box)?
+
+---
+
+## 10. Implementation status
+
+Implemented in `phi/topology`:
+- `SimplicialComplex` with sparse boundary operators ∂ₖ; ∂ ∘ ∂ = 0 tested.
+- `Chain`, `Cochain` with d = ∂ᵀ, so Stokes holds exactly; tested on random chains and cochains.
+- `homology`: Betti numbers in every degree, a basis of H₀, a basis of H₁ by integer fundamental cycles, all by exact sparse column reduction modulo the prime 2³¹ − 1 (equivalent to rational coefficients; torsion not yet seen).
+- The de Rham pairing (`Homology.periods`) and a dual basis of H¹.
+- `Mesh` and `Pose` as in §3.1: rigid motions change only the pose.
+- The Whitney map (`whitney_field`) and the de Rham map for 1-forms (`de_rham_1`); their composition is the identity on constant fields, and Whitney reproduces exact gradients.
+- Two metric inner products on 1-cochains: a diagonal Hodge star (`hodge_star_1`, barycentric dual) and the Galerkin Whitney mass matrix (`whitney_mass_1`).
+- Harmonic representatives (`Homology.harmonic_dual`): closed, M-orthogonal to exact cochains, unit periods.
+- Structured meshes of standard spaces, and `grid_mesh` for 2D SDF domains (staircase boundary, correct topology once holes are resolved).
+
+Findings:
+- Diagonal Hodge stars are not enough. On a mesh whose cells are all cut along the same diagonal, the harmonic form from a diagonal star keeps a spurious radial component of about 30% that does not shrink under refinement. The Whitney mass matrix converges at first order (radial error 3.4% → 1.7% → 0.8% per refinement on the annulus) to the exact Aharonov–Bohm potential dθ/2π. The mass matrix is therefore the default metric inner product. The cotangent (circumcentric) star was also rejected, because it vanishes on the diagonal of any cyclic quadrilateral.
+
+Not yet implemented: Mayer–Vietoris on CSG, a boundary-fitted mesher, simplicial meshes of 3D volumes, integer homology, Hodge decomposition beyond the harmonic projection.

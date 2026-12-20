@@ -108,6 +108,92 @@ class Theory:
         return sp.simplify(M.LUsolve(rhs))
 
     # ------------------------------------------------------------------
+    # Mechanics: forces, power, angular momentum, torque
+    # ------------------------------------------------------------------
+
+    def time_derivative(self, expr: sp.Expr | sp.Matrix) -> sp.Expr | sp.Matrix:
+        """d/dt along the motion: ∂ₜ + v·∇_q + a·∇_v, with a from the equation of motion."""
+        sig = self.sig
+        expr = sp.sympify(expr)
+        if isinstance(expr, sp.MatrixBase):
+            return expr.applyfunc(self.time_derivative)
+        return (
+            sp.diff(expr, sig.t)
+            + sum(sp.diff(expr, qi) * vi for qi, vi in zip(sig.q, sig.v))
+            + sum(sp.diff(expr, vi) * ai for vi, ai in zip(sig.v, self.acceleration))
+        )
+
+    @cached_property
+    def forces(self) -> dict[str, sp.Matrix]:
+        """The force each field exerts, derived from its contribution.
+
+        For a Lagrangian term Lᵢ the force is ∂Lᵢ/∂q − d/dt(∂Lᵢ/∂v); a
+        dissipative contribution adds its generalized force directly. For a
+        charge in (φ, A) this gives the Lorentz force q(E + v × B), with no
+        gauge dependence left.
+        """
+        sig = self.sig
+        out: dict[str, sp.Matrix] = {}
+        for c in self.contributions:
+            Li = c.lagrangian
+            dLdq = sp.Matrix([sp.diff(Li, s) for s in sig.q])
+            dLdv = sp.Matrix([sp.diff(Li, s) for s in sig.v])
+            out[c.name] = sp.simplify(dLdq - self.time_derivative(dLdv) + c.force)
+        return out
+
+    @property
+    def force(self) -> sp.Matrix:
+        """The total force, m q̈."""
+        return self.mass * self.acceleration
+
+    def _point(self, about: object | None) -> sp.Matrix:
+        d = self.sig.dim
+        if about is None:
+            return sp.zeros(d, 1)
+        if isinstance(about, sp.MatrixBase):
+            if about.shape != (d, 1):
+                raise ValueError(f"Reference point must have {d} coordinates.")
+            return about
+        value = getattr(about, "value", about)
+        arr = [sp.nsimplify(float(x), rational=True) for x in list(np.asarray(value, dtype=float).reshape(-1))]
+        if len(arr) != d:
+            raise ValueError(f"Reference point must have {d} coordinates.")
+        return sp.Matrix(arr)
+
+    def _cross(self, r: sp.Matrix, w: sp.Matrix) -> sp.Matrix:
+        if self.sig.dim == 3:
+            return r.cross(w)
+        if self.sig.dim == 2:
+            return sp.Matrix([r[0] * w[1] - r[1] * w[0]])
+        raise ValueError("Angular momentum and torque need a 2D or 3D world.")
+
+    def power(self, field: str | None = None) -> sp.Expr:
+        """P = F · v: of one field's force, or of the total force."""
+        F = self.force if field is None else self.forces[field]
+        return sp.simplify(F.dot(self.sig.v))
+
+    def angular_momentum(self, about: object | None = None) -> sp.Matrix:
+        """Kinetic angular momentum m (q − c) × v about the point c (default: origin).
+
+        `about` may be numbers, a `Quantity`, or a SymPy column such as a
+        field's centre parameter.
+
+        Gauge invariant. In 2D it has one component (out of the plane).
+        """
+        r = self.sig.q - self._point(about)
+        return self._cross(r, self.mass * self.sig.v)
+
+    def canonical_angular_momentum(self, about: object | None = None) -> sp.Matrix:
+        """(q − c) × p with p = ∂L/∂v: the Noether charge of rotations. Gauge dependent when A ≠ 0."""
+        r = self.sig.q - self._point(about)
+        return sp.simplify(self._cross(r, self.momentum))
+
+    def torque(self, about: object | None = None, field: str | None = None) -> sp.Matrix:
+        """τ = (q − c) × F: of one field's force, or of the total force."""
+        F = self.force if field is None else self.forces[field]
+        return sp.simplify(self._cross(self.sig.q - self._point(about), F))
+
+    # ------------------------------------------------------------------
     # Derived, gauge-invariant observables
     # ------------------------------------------------------------------
 

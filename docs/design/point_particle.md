@@ -1,6 +1,6 @@
 # Design: The Newtonian Point Particle
 
-**Status:** Draft, first construction of Phi
+**Status:** First construction of Phi; implemented in `phi/particle` (see §7)
 **Scope:** One point particle in a Newtonian world, acted on by external fields. Nothing else.
 
 ---
@@ -138,3 +138,22 @@ Designed for, not implemented:
 1. Domain topology: how is it declared in the signature (explicit excluded regions, a list of loop generators, or computed from the domain's geometry)?
 2. Should Newtonian gravity be a fixed external potential only, or already a field with a source (M at x₀), anticipating the second particle?
 3. How should a problem specify which symmetries are tested: the full Galilei group always, or a declared subgroup?
+
+---
+
+## 7. Implementation status
+
+Implemented in `phi/particle`:
+- World, particle and fields as in §2: uniform and Newtonian gravity, external potentials, electromagnetic potentials (φ, A) with gauge transformations, uniform electric and magnetic fields (2D and 3D), thin flux tubes, and a uniform medium.
+- The equation of motion derived from the Lagrangian plus generalized forces; units checked term by term.
+- The domain as part of the signature (`World(domain=...)`). Its topology decides the holonomies; its shape breaks symmetries.
+- **Gauge-invariant content** (`gauge_invariant_content`): E, B and the holonomies ∮A around a basis of H₁ of the domain, computed with the topology layer. For flux tubes in a domain with holes, E = B = 0 in the domain while the holonomies equal the enclosed fluxes; they are unchanged by any gauge transformation and give the quantum phases qΦ/ħ. With B ≠ 0 the holonomies depend on the representative loops (by Stokes, the difference is the B flux in between); the field strength together with the holonomies on fixed loops is complete.
+- **Symmetries** computed from the dynamics and the domain: a generator must leave the equation of motion invariant and map the domain to itself (n·(ω×q + c) = 0 and n·u = 0 on the boundary, with n from the SDF). A free particle in a box keeps only time translation; in an annulus centred at the origin it keeps the rotation about the origin.
+- **Mechanics**: the force of each field (∂Lᵢ/∂q − d/dt ∂Lᵢ/∂v + Qᵢ, e.g. the Lorentz force from the potentials, with no gauge dependence left), the total force m q̈, power, kinetic and canonical angular momentum about any point, and torque. The balance laws dL/dt = τ and dT/dt = P are verified symbolically, and along trajectories numerically.
+- Conserved quantities from Noether's theorem, verified along the equation of motion.
+- Problems and trajectories (RK4), tagged with their frame.
+
+Not yet implemented:
+- Walls as dynamics: the domain constrains topology and symmetry, but trajectories are not reflected at its boundary.
+- Holonomies on 3D domains (3D domains and their meshing come first).
+- Non-uniform media, non-inertial frames, curvilinear charts, constraints.

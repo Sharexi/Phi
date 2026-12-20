@@ -233,18 +233,51 @@ def UniformElectric(E: Quantity) -> ElectromagneticPotential:
 
 
 def UniformMagnetic(B: Quantity) -> ElectromagneticPotential:
-    """A uniform magnetic field in 3D, written in the symmetric gauge: A = ½ B × q."""
+    """A uniform magnetic field in the symmetric gauge.
+
+    In 3D, B is a vector and A = ½ B × q. In 2D, B is a scalar (the component
+    out of the plane) and A = ½ B (−y, x).
+    """
 
     def phi(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Expr:
         return sp.Integer(0)
 
     def A(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Matrix:
-        if q.shape[0] != 3:
-            raise ValueError("UniformMagnetic needs a 3D world.")
-        return sp.Rational(1, 2) * p["B"].cross(q)
+        if q.shape[0] == 3:
+            return sp.Rational(1, 2) * p["B"].cross(q)
+        if q.shape[0] == 2:
+            return sp.Rational(1, 2) * p["B"] * sp.Matrix([-q[1], q[0]])
+        raise ValueError("A magnetic field needs a 2D or 3D world.")
 
     return ElectromagneticPotential(
         phi, A, {"B": B}, Description(GAUGE, "symmetric"), "uniform magnetic field"
+    )
+
+
+def FluxTube(flux: Quantity, center: Quantity) -> ElectromagneticPotential:
+    """An infinitely thin solenoid carrying magnetic flux Φ, through `center`.
+
+    In 2D the tube is a point; in 3D it is the line through `center` parallel
+    to z. Outside it, B = 0 but A = Φ/(2π) dθ is not exact: its holonomy around
+    the tube is Φ. This is the Aharonov–Bohm configuration. The tube itself
+    must lie outside the particle's domain (e.g. inside a hole carved out of it).
+    """
+
+    def phi(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Expr:
+        return sp.Integer(0)
+
+    def A(q: sp.Matrix, t: sp.Symbol, p: Mapping[str, sp.Expr]) -> sp.Matrix:
+        if q.shape[0] not in (2, 3):
+            raise ValueError("A flux tube needs a 2D or 3D world.")
+        c = p["x0"]
+        dx, dy = q[0] - c[0], q[1] - c[1]
+        rho2 = dx**2 + dy**2
+        k = p["Phi"] / (2 * sp.pi * rho2)
+        comps = [-k * dy, k * dx] + ([sp.Integer(0)] if q.shape[0] == 3 else [])
+        return sp.Matrix(comps)
+
+    return ElectromagneticPotential(
+        phi, A, {"Phi": flux, "x0": center}, Description(GAUGE, "azimuthal"), "flux tube"
     )
 
 
@@ -283,4 +316,5 @@ __all__ = [
     "UniformElectric",
     "UniformGravity",
     "UniformMagnetic",
+    "FluxTube",
 ]
