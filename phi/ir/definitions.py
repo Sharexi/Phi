@@ -22,6 +22,10 @@ from phi.ir import expr as E
 #: The kernel couplings between a particle and fields (see `phi.particle.fields`).
 COUPLINGS = ("gravitational", "potential", "electromagnetic", "drag")
 
+#: How particles interact with each other (see `phi.system.interactions`). Sourced
+#: interactions declare a field equation; "pair" declares a potential directly.
+INTERACTIONS = ("sourced_mass", "sourced_charge", "pair")
+
 
 @dataclass(frozen=True)
 class ParamSpec:
@@ -55,8 +59,8 @@ class Definition:
     label: str = ""
 
     def __post_init__(self) -> None:
-        if self.coupling not in COUPLINGS:
-            raise ValueError(f"Unknown coupling {self.coupling!r}; the kernel has {COUPLINGS}.")
+        if self.coupling not in COUPLINGS + INTERACTIONS:
+            raise ValueError(f"Unknown coupling {self.coupling!r}; the kernel has {COUPLINGS + INTERACTIONS}.")
 
     def field_map(self) -> dict[str, E.Node]:
         return dict(self.fields)

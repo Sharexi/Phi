@@ -77,6 +77,17 @@ class Contribution:
     params: Mapping[str, object] | None = None  # parameter name -> declared symbol (or column of symbols)
 
 
+def distinct_names(names: Iterable[str]) -> list[str]:
+    """Names made unique by numbering repeats: g, g → g, g (2). Two fields may be of the same kind."""
+    out: list[str] = []
+    for name in names:
+        candidate, k = name, 2
+        while candidate in out:
+            candidate, k = f"{name} ({k})", k + 1
+        out.append(candidate)
+    return out
+
+
 @dataclass(frozen=True, eq=False)
 class Field:
     """Fields in the world, and the kernel coupling through which the particle feels them.
@@ -185,25 +196,38 @@ class Field:
 
     # -- contribution ----------------------------------------------------
 
-    def contribute(self, sig: Signature, couplings: Mapping[str, sp.Symbol]) -> Contribution:
-        """Declare parameters in `sig` and expand the coupling in Cartesian components."""
-        env: dict[str, object] = {"q": sig.q, "x": sig.q, "v": sig.v, "t": sig.t,
-                                  "m": couplings.get("mass"), "charge": couplings.get("charge")}
-        declared = {}
-        for name, qty in self.params.items():
-            env[name] = declared[name] = sig.declare(name, qty, positive=name in self.positive)
+    def declare(self, sig: Signature) -> dict[str, object]:
+        """Declare this field's parameters in `sig`, once; returns name -> symbol (or column)."""
+        return {name: sig.declare(name, qty, positive=name in self.positive) for name, qty in self.params.items()}
 
-        def expand(node: Node | None, vector: bool = False):
+    def expand(
+        self,
+        declared: Mapping[str, object],
+        dim: int,
+        q: sp.Matrix,
+        v: sp.Matrix,
+        t: sp.Symbol,
+        couplings: Mapping[str, sp.Symbol | None],
+    ) -> Contribution:
+        """Expand the coupling for one particle at position q with velocity v, in Cartesian components."""
+        env: dict[str, object] = {"q": q, "x": q, "v": v, "t": t,
+                                  "m": couplings.get("mass"), "charge": couplings.get("charge"), **declared}
+
+        def ex(node: Node | None, vector: bool = False):
             if node is None:
-                return sp.zeros(sig.dim, 1) if vector else sp.Integer(0)
-            return E.to_sympy(node, env, sig.dim, sig.q, sig.t)
+                return sp.zeros(dim, 1) if vector else sp.Integer(0)
+            return E.to_sympy(node, env, dim, q, t)
 
         potentials = None
         if self.coupling == "electromagnetic":
-            potentials = (sp.sympify(expand(self.at_particle("phi"))), sp.Matrix(expand(self.at_particle("A"), True)))
+            potentials = (sp.sympify(ex(self.at_particle("phi"))), sp.Matrix(ex(self.at_particle("A"), True)))
         label = self.name if self.gauge is None else f"{self.name} [{self.gauge.name} gauge]"
-        return Contribution(label, sp.sympify(expand(self.lagrangian)), sp.Matrix(expand(self.force, True)),
-                            potentials, declared)
+        return Contribution(label, sp.sympify(ex(self.lagrangian)), sp.Matrix(ex(self.force, True)),
+                            potentials, dict(declared))
+
+    def contribute(self, sig: Signature, couplings: Mapping[str, sp.Symbol]) -> Contribution:
+        """Declare parameters in `sig` and expand the coupling for its single particle."""
+        return self.expand(self.declare(sig), sig.dim, sig.q, sig.v, sig.t, couplings)
 
     # -- gauge -----------------------------------------------------------
 

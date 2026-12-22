@@ -29,7 +29,7 @@ from phi.tokens.decorations import Decoration
 from phi.tokens.vocab import BASES, INT_RANGE, VOCAB, exp_token
 
 NARY = ("add", "mul", "vec")
-BASE_SYMBOLS = {"q": "SYM_q", "v": "SYM_v", "t": "SYM_t", "x": "SYM_x", "m": "SYM_m", "charge": "SYM_charge"}
+BASE_SYMBOLS = {"q": "SYM_q", "v": "SYM_v", "t": "SYM_t", "x": "SYM_x", "y": "SYM_y", "m": "SYM_m", "charge": "SYM_charge"}
 GEOMETRY = {"Interval": ("a_b",), "Box2D": ("x_range", "y_range"), "Disk": ("center", "radius")}
 
 
@@ -128,21 +128,34 @@ def _geometry(w: _Writer, d: dict[str, Any] | None) -> None:
         w.ref("geometry", d["radius"], ["1"] + ["0"] * 6)
 
 
+def _particle(w: _Writer, p: dict[str, Any]) -> None:
+    w.emit("PARTICLE", "MASS")
+    w.ref("param", p["mass"]["value"], p["mass"]["dimension"])
+    w.emit("CHARGE")
+    if p["charge"] is None:
+        w.emit("NONE")
+    else:
+        w.ref("param", p["charge"]["value"], p["charge"]["dimension"])
+
+
 def _header(w: _Writer, doc: dict[str, Any], view: str) -> None:
+    """BOS, construction, layer, view and signature. Particles follow in the declared view only."""
     dec = doc["declared"]
     w.emit("BOS", f"CONSTRUCTION_{doc['construction']}", f"LAYER_{doc['layer']}", f"VIEW_{view}")
     sig = dec["signature"]
     w.emit("SIGNATURE", f"DIM_{sig['dim']}", "FRAME", "DOMAIN")
     _geometry(w, sig["domain"])
-    w.emit("PARTICLE", "MASS")
-    m = dec["particle"]["mass"]
-    w.ref("param", m["value"], m["dimension"])
-    w.emit("CHARGE")
-    c = dec["particle"]["charge"]
-    if c is None:
-        w.emit("NONE")
+
+
+def _declared_particles(w: _Writer, doc: dict[str, Any]) -> None:
+    dec = doc["declared"]
+    if "particles" in dec:  # a system: particles in label order (labels are descriptors, kept for losslessness)
+        w.emit("PARTICLES")
+        for p in dec["particles"]:
+            _particle(w, p)
+        w.emit("END_PARTICLES")
     else:
-        w.ref("param", c["value"], c["dimension"])
+        _particle(w, dec["particle"])
 
 
 def _param_order(field_data: dict[str, Any], library: dict[str, Any]) -> list[str]:
@@ -170,12 +183,16 @@ def encode(doc: dict[str, Any], view: str = "declared") -> TokenStream:
 def _encode_declared(doc: dict[str, Any]) -> TokenStream:
     w = _Writer()
     _header(w, doc, "declared")
+    _declared_particles(w, doc)
     library = doc.get("library", {})
     def_index = {name: i for i, name in enumerate(sorted(library))}
     gauges: dict[tuple[str, str], int] = {}
 
+    interactions = doc["declared"].get("interactions", [])
     w.emit("FIELDS")
-    for f in doc["declared"]["fields"]:
+    for k, f in enumerate([*doc["declared"]["fields"], *interactions]):
+        if k == len(doc["declared"]["fields"]):
+            w.emit("INTERACTIONS")  # the entries from here on act between particles
         w.emit("FIELD")
         w.emit(f"DEF_{def_index[f['definition']]}" if f["definition"] in def_index else "INLINE")
         w.emit(f"COUPLING_{f['coupling']}")
@@ -205,6 +222,9 @@ def _encode_declared(doc: dict[str, Any]) -> TokenStream:
             for slot, node in sorted(nodes.items()):
                 w.emit(f"SLOT_{slot}")
                 w.expr(node, names)
+        if f.get("edges") is not None:  # without this it acts between every two particles
+            w.emit("EDGES")
+            w.ref("count", [i for e in f["edges"] for i in e])
         w.emit("END_FIELD")
 
     w.emit("LIBRARY")
@@ -266,19 +286,10 @@ def _conserved_token(name: str) -> str:
     return "CONS_other"
 
 
-def _encode_invariant(doc: dict[str, Any]) -> TokenStream:
-    from phi.ir.document import from_document
-    from phi.particle.gauge import gauge_invariant_content
-    from phi.particle.symmetry import symmetries
-
-    world = from_document(doc)
-    th = world.theory()
-    w = _Writer()
-    _header(w, doc, "invariant")
+def _laws(w: _Writer, th: Any, fields: list[dict[str, Any]]) -> dict[str, Any]:
+    """Force laws per field, in the names of a generic particle. Returns the coordinate names."""
     base, per_field = _sympy_names(th)
-
     w.emit("LAW", "CHART_cartesian")
-    fields = doc["declared"]["fields"]
     for j, ((name, F), f, local) in enumerate(zip(th.forces.items(), fields, per_field)):
         w.emit("FIELD", f"COUPLING_{f['coupling']}", "PARAMS")
         for i, pname in enumerate((th.contributions[j].params or {}).keys()):
@@ -288,18 +299,41 @@ def _encode_invariant(doc: dict[str, Any]) -> TokenStream:
         w.emit("FORCE")
         w.expr(E.from_sympy(F), {**base, **local})
         w.emit("END_FIELD")
+    return base
 
-    report = symmetries(th)
+
+def _symmetries(w: _Writer, report: Any) -> None:
     w.emit("SYMMETRIES")
     for g in report.generators:
         w.emit(_generator_token(g.describe()))
         w.ref("generator", g.vector)
     w.emit("PARITY_yes" if report.parity else "PARITY_no", "TREV_yes" if report.time_reversal else "TREV_no")
 
+
+def _conserved(w: _Writer, report: Any, base: dict[str, Any]) -> None:
     w.emit("CONSERVED")
     for c in report.conserved:
         w.emit(_conserved_token(c.name))
         w.expr(E.from_sympy(c.expression), base)
+
+
+def _encode_invariant(doc: dict[str, Any]) -> TokenStream:
+    if doc["construction"] == "particle_system":
+        return _encode_invariant_system(doc)
+    from phi.ir.document import from_document
+    from phi.particle.gauge import gauge_invariant_content
+    from phi.particle.symmetry import symmetries
+
+    world = from_document(doc)
+    th = world.theory()
+    w = _Writer()
+    _header(w, doc, "invariant")
+    _particle(w, doc["declared"]["particle"])
+    fields = doc["declared"]["fields"]
+    base = _laws(w, th, fields)
+    report = symmetries(th)
+    _symmetries(w, report)
+    _conserved(w, report, base)
 
     if world.domain is not None and world.dim == 2 and any(f["coupling"] == "electromagnetic" for f in fields):
         content = gauge_invariant_content(th, resolution=40)
@@ -307,6 +341,89 @@ def _encode_invariant(doc: dict[str, Any]) -> TokenStream:
         w.ref("holonomy", content.holonomies, ["2", "1", "-2", "-1", "0", "0", "0"])
     w.emit("EOS")
     return TokenStream(w.tokens, w.decorations, "invariant")
+
+
+def _encode_invariant_system(doc: dict[str, Any]) -> TokenStream:
+    """Species as sets, not labels: nothing here changes when identical particles are renumbered.
+
+    Species come in a canonical order (by mass, then charge), each with its
+    multiplicity, its force laws and its conserved one-body densities for a
+    generic member. Without interactions every system charge is a sum of these
+    densities over the members. With interactions a member alone conserves
+    nothing in general, so the densities are left out. Instead comes the
+    interaction graph in its normal form (`phi.system.graph`): the total force
+    of every kind of bond, on the first of a generic pair (the third law gives
+    the other), and, unless every two particles interact as their kinds
+    dictate, the graph itself. The conserved quantities of the whole system
+    are listed by kind.
+    The system's own symmetry algebra follows, computed on the whole
+    configuration manifold.
+    """
+    from phi.particle.symmetry import symmetries
+    from phi.particle.world import World
+    from phi.system.document import from_document
+
+    system = from_document(doc)
+    w = _Writer()
+    _header(w, doc, "invariant")
+    fields = doc["declared"]["fields"]
+
+    def key(group: tuple[int, ...]) -> tuple[float, float]:
+        p = system.particles[group[0]]
+        return (float(p.mass.value), float("-inf") if p.charge is None else float(p.charge.value))
+
+    groups = sorted(system.species(), key=key)
+    graph = system.graph()
+    for group in groups:
+        p = doc["declared"]["particles"][group[0]]
+        w.emit("SPECIES")
+        _particle(w, p)
+        w.emit("MULTIPLICITY")
+        w.ref("count", [len(group)])
+        member = World(system.dim, frame=system.frame, domain=system.domain)
+        member.particle(system.particles[group[0]].mass, system.particles[group[0]].charge)
+        for f in system.fields:
+            member.add(f)
+        th = member.theory()
+        base = _laws(w, th, fields)
+        if not graph.bonds:
+            _conserved(w, symmetries(th, poisson_check=False), base)
+        w.emit("END_SPECIES")
+
+    for bond in graph.bonds:
+        w.emit("PAIR_LAW")
+        w.ref("count", bond.kinds)
+        w.emit("CHART_cartesian", "FORCE")
+        names = {x: f"COORD_{k}" for k, x in enumerate("xyz")} | {x: f"OTHER_{k}" for k, x in enumerate("XYZ")}
+        w.expr(E.from_sympy(bond.force), names)
+        w.emit("END_PAIR_LAW")
+    if not graph.uniform:
+        _graph(w, graph)
+
+    report = symmetries(system.theory(), poisson_check=False)
+    _symmetries(w, report)
+    if graph.bonds:
+        w.emit("CONSERVED", *(_conserved_token(c.name) for c in report.conserved))
+    w.emit("EOS")
+    return TokenStream(w.tokens, w.decorations, "invariant")
+
+
+def _graph(w: _Writer, graph: Any) -> None:
+    """Who interacts with whom, when kinds alone do not say: particles in canonical order, by kind and role."""
+    form, order = graph.canonical
+    role_of = {i: k for k, role in enumerate(graph.roles) for i in role}
+    first_seen: dict[int, int] = {}
+    w.emit("GRAPH")
+    w.ref("count", [graph.kind[i] for i in order])
+    w.emit("ROLES")
+    w.ref("count", [first_seen.setdefault(role_of[i], len(first_seen)) for i in order])
+    start = 0
+    for kinds, edges, _ in form:
+        for a, b, bond in edges:
+            w.emit("EDGE")
+            w.ref("count", [start + a, start + b, bond - 1])
+        start += len(kinds)
+    w.emit("END_GRAPH")
 
 
 # ----------------------------------------------------------------------
@@ -423,20 +540,34 @@ def decode(stream: TokenStream) -> dict[str, Any]:
     r.next("FRAME")
     r.next("DOMAIN")
     domain = _geometry_from(r)
-    r.next("PARTICLE")
-    r.next("MASS")
-    mass = _quantity(r.ref(), True)
-    r.next("CHARGE")
-    if r.peek() == "NONE":
-        r.next()
-        charge = None
-    else:
-        charge = _quantity(r.ref(), True)
 
-    pending_fields = []
-    r.next("FIELDS")
-    while r.peek() == "FIELD":
+    def particle() -> dict[str, Any]:
+        r.next("PARTICLE")
+        r.next("MASS")
+        mass = _quantity(r.ref(), True)
+        r.next("CHARGE")
+        if r.peek() == "NONE":
+            r.next()
+            return {"mass": mass, "charge": None}
+        return {"mass": mass, "charge": _quantity(r.ref(), True)}
+
+    particles = None
+    if r.peek() == "PARTICLES":
         r.next()
+        particles = []
+        while r.peek() == "PARTICLE":
+            particles.append(particle())
+        r.next("END_PARTICLES")
+    else:
+        single = particle()
+
+    pending_fields, pending_edges = [], []
+    n_fields = None
+    r.next("FIELDS")
+    while r.peek() in ("FIELD", "INTERACTIONS"):
+        if r.next() == "INTERACTIONS":
+            n_fields = len(pending_fields)
+            continue
         defref = r.next()
         coupling = r.suffix("COUPLING_")
         gauge = None
@@ -474,8 +605,14 @@ def decode(stream: TokenStream) -> dict[str, Any]:
             while r.peek().startswith("SLOT_"):
                 slot = r.suffix("SLOT_")
                 slots[slot] = E.to_data(r.expr(names))
+        edges = None
+        if r.peek() == "EDGES":
+            r.next()
+            ends = [int(x) for x in r.ref().value]
+            edges = [list(e) for e in zip(ends[::2], ends[1::2])]
         r.next("END_FIELD")
         pending_fields.append((defref, coupling, gauge, params, points, positive, slots))
+        pending_edges.append(edges)
 
     library = {}
     r.next("LIBRARY")
@@ -514,14 +651,18 @@ def decode(stream: TokenStream) -> dict[str, Any]:
                        "description_dependence": []})
     from phi.ir.document import IR_VERSION
 
-    return {
-        "phi_ir": IR_VERSION,
-        "construction": construction,
-        "layer": layer,
-        "declared": {"signature": {"dim": dim, "frame": {"kind": "frame", "name": "inertial"}, "domain": domain},
-                     "particle": {"mass": mass, "charge": charge}, "fields": fields},
-        "library": library,
-    }
+    declared: dict[str, Any] = {"signature": {"dim": dim, "frame": {"kind": "frame", "name": "inertial"},
+                                              "domain": domain}}
+    if particles is None:
+        declared["particle"] = single
+    else:
+        declared["particles"] = particles
+    declared["fields"] = fields if n_fields is None else fields[:n_fields]
+    if particles is not None:
+        declared["interactions"] = [] if n_fields is None else [
+            {**f, "edges": e} for f, e in zip(fields[n_fields:], pending_edges[n_fields:])]
+    return {"phi_ir": IR_VERSION, "construction": construction, "layer": layer, "declared": declared,
+            "library": library}
 
 
 def _inverse_base() -> dict[str, str]:

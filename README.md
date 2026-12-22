@@ -1,10 +1,12 @@
 # Phi
 
-**Phi makes physics machine-readable.** A physical system is described by its fields, and everything else (the equation of motion, the units check, the symmetries, the conserved quantities) is derived and verified, not declared.
+**Phi is a physics framework, as universal as possible, for machines to interact with.**
+
+It makes physics machine-readable. A physical system is described by its fields, and everything else (the equation of motion, the units check, the symmetries, the conserved quantities) is derived and verified, not declared.
 
 The long-term goal is a representation of physics that a model can work with directly: laws, symmetries and states as structured objects, with the parts that depend on a choice of description (coordinates, frame, gauge, mesh) kept explicit and separate from the physics itself.
 
-Version 0.1 built the first construction end to end: **one Newtonian point particle in external fields**. Work since then adds the **topology layer** (simplicial complexes, chains, cochains, homology, harmonic forms) and a **visualization module**.
+Version 0.1 built the first construction end to end: **one Newtonian point particle in external fields**. Work since then adds the **topology layer** (simplicial complexes, chains, cochains, homology, harmonic forms), a **visualization module**, worlds as data and as tokens, and **systems of interacting particles**.
 
 ## Example
 
@@ -109,6 +111,53 @@ ids = stream.ids()                      # integer ids in the kernel vocabulary
 world_again = from_document(decode(encode(doc, "declared")))
 ```
 
+## Many particles
+
+A `System` holds any number of particles in shared external fields, formulated on the configuration manifold from the start: the kinetic metric is read off the Lagrangian, the Hamiltonian follows by the Legendre map, and Poisson brackets are available on phase space. The symmetry engine acts on the whole system, and every conserved charge it finds is checked twice: along the equation of motion, and by confirming that its Poisson flow reproduces the symmetry it came from. Particle labels are descriptors: **species** (particles with equal couplings) are inferred, the dynamics is checked to commute with relabeling inside a species, and the invariant tokens describe species as sets, so renumbering identical particles leaves them unchanged.
+
+```python
+from phi.system import System
+from phi.particle import HarmonicTrap, UniformMagnetic, Problem, symmetries
+
+s = System(2)
+s.particle(Q(1.0, "kg"), Q(1.0, "C")); s.particle(Q(1.0, "kg"), Q(1.0, "C")); s.particle(Q(4.0, "kg"), Q(-1.0, "C"))
+s.add(UniformMagnetic(Q(3.0, "T"))).add(HarmonicTrap(Q(1.0, "N/m"), Q([0, 0], "m")))
+th = s.theory()
+s.species()            # [(0, 1), (2,)]
+symmetries(th)         # time translation, rotation; energy and canonical angular momentum
+th.hamiltonian         # Σ (pᵢ − qᵢAᵢ)²/2mᵢ + Σ ½k|xᵢ − x₀|²
+```
+
+![Three charges in a planar Penning-like trap](docs/figures/system_penning.png)
+
+### Interactions
+
+Particles act on each other through the fields they produce. For gravity and electrostatics only the field equation is declared, −∇²u = κρ; Phi derives its Green's function, integrates the field out, and obtains the pair force. Declared pair potentials (springs, Lennard-Jones, your own) are admitted too, and marked as such. What follows is derived: Newton's third law, the ten Galilei charges of an isolated system, and the split into the motion of the whole and the internal motion, with the reduced mass read off the kinetic metric.
+
+```python
+from phi.system import MutualGravity, System, split_centre_of_mass
+
+s = System(3)
+s.particle(Q(1.0, "kg")); s.particle(Q(3.0, "kg"))
+s.add(MutualGravity(Q(1.0, "m^3/(kg s^2)")))
+th = s.theory()
+th.third_law()                     # {'mutual gravity': {'weak': True, 'strong': True}}
+split = split_centre_of_mass(th)   # both parts close: each has its own dynamics
+split.reduced_mass                 # m_1*m_2/(m_1 + m_2)
+```
+
+![Two bodies, and the reduced particle that reproduces their relative motion](docs/figures/two_body_reduction.png)
+
+Interactions act between every two particles, or between chosen pairs, as in `Spring(k, L).between((0, 1), (1, 2))`. Phi reads who interacts with whom in a normal form, so the same world written or numbered differently gives the same invariant tokens, while a ring of six equal masses and two separate triangles, alike particle by particle, do not.
+
+The split is not always possible, and Phi says when it is not. In a uniform magnetic field, for instance, the centre of mass has its own dynamics only if all particles share the same q/m (Kohn's theorem).
+
+Constraints and rigid bodies are the next stages of [`docs/design/particle_systems.md`](docs/design/particle_systems.md).
+
+### Refusals
+
+A request that cannot be honoured is refused with its reason as data: the kind of problem, where it is, the rule, what was found, and what would make it valid. A motion that would leave its domain, run into a collision, or not reach the precision asked for is refused, with the last time that is valid. Every trajectory carries an estimate of its error.
+
 ## Design principles
 
 1. **Fields are the primitive; forces are derived.** Conservative and gauge fields contribute to the Lagrangian, dissipative ones (a medium) contribute a generalized force, and the equation of motion follows from the Euler–Lagrange equations.
@@ -124,6 +173,8 @@ The full reasoning is in [`docs/design/point_particle.md`](docs/design/point_par
 | :--- | :--- |
 | `phi.core` | Descriptions, transitions and atlases (frames, gauges, ...); rigid motions; dimensions, quantities and dimensional analysis of symbolic expressions |
 | `phi.particle` | World (with an optional domain), particle and fields (uniform and Newtonian gravity, EM potentials with gauge transformations, flux tubes, harmonic traps, media); derived equation of motion; forces per field, power, angular momentum and torque; gauge-invariant content with holonomies; symmetries computed from dynamics and domain; conserved quantities; trajectories |
+| `phi.mechanics` | The manifold formulation: phase space, Lagrangian descriptor (momentum, kinetic metric, energy function, acceleration, Legendre map), Hamiltonian descriptor (Poisson bracket, flows, generated symmetries) |
+| `phi.system` | Particle systems in external fields and in interaction: pair forces derived from field equations, third law, closure of coarse descriptions, two-body reduction; per-particle couplings, inferred species, totals (momentum, centre of mass, angular momentum, force, torque), permutation check, IR documents |
 | `phi.geometry` | Domains as signed distance functions (interval, box, disk) and CSG (union, intersection, difference) |
 | `phi.topology` | Simplicial complexes with sparse boundary operators; chains and cochains with d = ∂ᵀ (Stokes exact); homology with explicit integer H₁ cycles (exact sparse reduction); dual cohomology and periods (de Rham pairing); meshes with pose; Whitney map, Hodge star, Whitney mass matrix and harmonic forms; standard meshes and a grid mesher for SDF domains |
 | `phi.ir` | The intermediate representation: a typed expression language (scalars, vectors, points; dimensions; recorded dependence on origin and chart) in which every field is a definition, and JSON documents of whole worlds with declared and derived parts, provenance, and re-derivation checks |

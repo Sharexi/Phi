@@ -139,3 +139,59 @@ class TestProvenanceAndDependence:
         doc = to_document(worlds()[0][1], derive=True)
         doc["derived"]["symmetries"]["generators"].append({"name": "boost along (1, 0, 0)"})
         assert not verify(doc)["symmetries"]
+
+
+def _swap_energy(d) -> None:
+    d["conserved"][0]["expression"] = d["conserved"][1]["expression"]
+
+
+def _swap_force(d) -> None:
+    names = list(d["forces"]["by_field"])
+    d["forces"]["by_field"][names[0]] = d["forces"]["by_field"][names[1]]
+
+
+def _turn_generator(d) -> None:
+    d["symmetries"]["generators"][0]["tau"] *= 2
+
+
+@pytest.fixture(scope="module")
+def text() -> str:
+    w = World(3)
+    w.particle(Q(2.0, "kg"), Q(2.0, "C"))  # equal numbers on purpose: m and q must still be told apart
+    w.add(UniformGravity(Q([0, 0, -9.81], "m/s^2"))).add(UniformMagnetic(Q([0, 0, 0.5], "T")))
+    return dumps(to_document(w, derive=True))
+
+
+class TestVerifyChecksContent:
+    """Each derived block is compared by what it says, not only by its name."""
+
+    def test_untouched_document_passes(self, text) -> None:
+        verdict = verify(loads(text))
+        assert set(verdict) == {"equation_of_motion", "forces", "symmetries", "conserved", "units"}
+        assert all(verdict.values())
+
+    @pytest.mark.parametrize("block, tamper", [
+        ("conserved", _swap_energy),
+        ("forces", _swap_force),
+        ("symmetries", _turn_generator),
+        ("units", lambda d: d["units"].update(lagrangian_terms={})),
+        ("forces", lambda d: d.pop("forces")),
+        ("invented", lambda d: d.update(invented={"claim": 1})),
+        ("equation_of_motion", lambda d: d.update(equation_of_motion="nonsense")),
+    ])
+    def test_tampering_fails_that_block_only(self, text, block, tamper) -> None:
+        doc = loads(text)
+        tamper(doc["derived"])
+        assert [k for k, ok in verify(doc).items() if not ok] == [block]
+
+    def test_symbols_with_equal_values_are_told_apart(self, text) -> None:
+        doc = loads(text)
+        force = json.dumps(doc["derived"]["forces"]["by_field"])
+        assert '"m"' in force and '"q"' in force
+        doc["derived"]["forces"]["by_field"] = json.loads(force.replace('"m"', '"q"'))
+        assert not verify(doc)["forces"]
+
+    def test_small_holonomies_are_compared_relatively(self) -> None:
+        from phi.ir.checks import close
+
+        assert close([2.0e-15], [2.0e-15]) and not close([2.0e-15], [1.0e-15])

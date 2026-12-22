@@ -5,9 +5,9 @@ subalgebra of the Galilei algebra that leaves its equation of motion invariant,
 and conserved quantities are built from it with Noether's theorem and then
 verified along the equation of motion.
 
-Infinitesimal Galilei generators act as
+Infinitesimal Galilei generators act on every particle at once,
 
-    δt = τ,   δq = ω×q + u t + c,   δv = ω×v + u,   δq̈ = ω×q̈
+    δt = τ,   δqᵢ = ω×qᵢ + u t + c,   δvᵢ = ω×vᵢ + u,   δq̈ᵢ = ω×q̈ᵢ
 
 with τ a time shift, ω a rotation, u a boost and c a translation. The equation
 of motion q̈ = a(t, q, v) is invariant under such a generator iff
@@ -29,9 +29,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import mpmath
 import numpy as np
 import sympy as sp
 
+from phi.mechanics.exact import DIGITS, ExactMotion, Generic, is_zero, null_space, rational, size
 from phi.particle.theory import Theory
 
 _TOL = 1e-9
@@ -58,6 +60,7 @@ class Generator:
     omega: tuple[float, ...]
     u: tuple[float, ...]
     c: tuple[float, ...]
+    exact: tuple[sp.Rational, ...] | None = field(default=None, compare=False, repr=False)
 
     @property
     def vector(self) -> np.ndarray:
@@ -114,6 +117,18 @@ class SymmetryReport:
     time_reversal: bool
     conserved: tuple[ConservedQuantity, ...] = field(default=())
     without_charge: tuple[Generator, ...] = field(default=())
+    #: For each conserved quantity: does its Poisson flow reproduce its generator? (None: not checked)
+    poisson: tuple[bool | None, ...] = field(default=())
+    variational: bool = True
+
+    @property
+    def unexplained(self) -> tuple[Generator, ...]:
+        """Symmetries without a conserved charge although every force comes from a Lagrangian.
+
+        Noether's theorem says there should be none, so anything here is a sign
+        that Phi got something wrong or could not integrate a charge.
+        """
+        return self.without_charge if self.variational else ()
 
     @property
     def dimension(self) -> int:
@@ -129,10 +144,14 @@ class SymmetryReport:
             + ("yes" if self.time_reversal else "broken")
         )
         lines.append("Conserved quantities:")
-        lines += [f"  - {c.name}: {c.expression}" for c in self.conserved] or ["  (none)"]
+        marks = {True: "  [generates its symmetry]", False: "  [Poisson flow does NOT match]", None: ""}
+        checks = self.poisson or (None,) * len(self.conserved)
+        lines += [f"  - {c.name}: {c.expression}{marks[ok]}" for c, ok in zip(self.conserved, checks)] or ["  (none)"]
         if self.without_charge:
             lines.append("Symmetries of the dynamics without a conserved charge:")
             lines += [f"  - {g.describe()}" for g in self.without_charge]
+        if self.unexplained:
+            lines.append("WARNING: every force here comes from a Lagrangian, so each symmetry should have a charge.")
         return "\n".join(lines)
 
 
@@ -150,23 +169,31 @@ class _Galilei:
         self.c = sp.Matrix(sp.symbols(f"c0:{sig.dim}"))
         self.params = [self.tau, *self.omega, *self.u, *self.c]
 
+    def _blocks(self, x: sp.Matrix) -> list[sp.Matrix]:
+        """Split a stacked column (one block of `dim` rows per particle)."""
+        d = self.dim
+        return [x[i : i + d, :] for i in range(0, x.shape[0], d)]
+
+    def rotate(self, x: sp.Matrix) -> sp.Matrix:
+        """ω × x applied to every particle's block."""
+        return sp.Matrix.vstack(*(_cross(self.omega, b, self.dim) for b in self._blocks(x)))
+
     def dq(self, q: sp.Matrix, t: sp.Symbol) -> sp.Matrix:
-        return _cross(self.omega, q, self.dim) + self.u * t + self.c
+        """δqᵢ = ω×qᵢ + u t + c for every particle i (the same generator moves them all)."""
+        return sp.Matrix.vstack(*(_cross(self.omega, b, self.dim) + self.u * t + self.c for b in self._blocks(q)))
 
     def dv(self, v: sp.Matrix) -> sp.Matrix:
-        return _cross(self.omega, v, self.dim) + self.u
+        """δvᵢ = ω×vᵢ + u for every particle i."""
+        return sp.Matrix.vstack(*(_cross(self.omega, b, self.dim) + self.u for b in self._blocks(v)))
 
-    def condition(self, a: sp.Matrix) -> sp.Matrix:
-        sig = self.theory.sig
-        q, v, t = sig.q, sig.v, sig.t
-        return (
-            self.tau * sp.diff(a, t)
-            + a.jacobian(q) * self.dq(q, t)
-            + a.jacobian(v) * self.dv(v)
-            - _cross(self.omega, a, self.dim)
-        )
+    def turn(self, k: int) -> list[list[int]]:
+        """The matrix R of the k-th unit rotation, ω×x = R x."""
+        if self.dim == 2:
+            return [[0, -1], [1, 0]]
+        e = np.eye(3, dtype=int)
+        return np.array([np.cross(e[k], e[j]) for j in range(3)]).T.tolist()
 
-    def generator(self, vec: np.ndarray) -> Generator:
+    def generator(self, vec: np.ndarray, exact: tuple | None = None) -> Generator:
         nw = _rotation_count(self.dim)
         d = self.dim
         return Generator(
@@ -174,15 +201,11 @@ class _Galilei:
             tuple(float(x) for x in vec[1 : 1 + nw]),
             tuple(float(x) for x in vec[1 + nw : 1 + nw + d]),
             tuple(float(x) for x in vec[1 + nw + d :]),
+            exact,
         )
 
     def substitution(self, gen: Generator) -> dict[sp.Symbol, float]:
-        return dict(zip(self.params, gen.vector))
-
-
-def _sample_states(theory: Theory, n: int, rng: np.random.Generator) -> list[tuple[float, np.ndarray, np.ndarray]]:
-    d = theory.sig.dim
-    return [(float(rng.uniform(-2, 2)), rng.normal(scale=1.5, size=d) + 0.37, rng.normal(size=d)) for _ in range(n)]
+        return dict(zip(self.params, gen.vector if gen.exact is None else gen.exact))
 
 
 def _rref(rows: np.ndarray) -> np.ndarray:
@@ -205,10 +228,6 @@ def _rref(rows: np.ndarray) -> np.ndarray:
     return np.round(A[:r], 9)
 
 
-def _close_to_zero(values: np.ndarray, scale: np.ndarray) -> bool:
-    return bool(np.all(np.abs(values) <= 1e-7 * (1.0 + scale)))
-
-
 def _domain_rows(theory: Theory, gal: _Galilei, points: np.ndarray) -> np.ndarray:
     """Linear conditions for a generator to preserve the domain, at boundary points."""
     domain = theory.sig.domain
@@ -227,62 +246,69 @@ def _domain_rows(theory: Theory, gal: _Galilei, points: np.ndarray) -> np.ndarra
     return np.array(rows)
 
 
-def _symmetry_generators(theory: Theory, gal: _Galilei, rng: np.random.Generator) -> list[Generator]:
-    cond = gal.condition(theory.sig.substitute(theory.acceleration))
-    columns = [theory.numeric(sp.diff(cond, p)) for p in gal.params]
-    states = _sample_states(theory, 40, rng)
-    M = np.vstack(
-        [np.column_stack([col(t, q, v) for col in columns]) for t, q, v in states]
-    )
-    if theory.sig.domain is not None:
-        boundary = theory.sig.domain.sample_boundary(80, rng=rng)
-        D = _domain_rows(theory, gal, boundary)
-        dyn_scale = max(1.0, float(np.abs(M).max()) if M.size else 1.0)
-        M = np.vstack([M, D * dyn_scale])
-    norms = np.linalg.norm(M, axis=0)
-    # Columns that are zero up to round-off (or up to the ~1e-10 error of SDF normals)
-    # are exactly zero: normalizing them would amplify noise into a fake constraint.
-    negligible = norms <= 1e-8 * max(1.0, float(norms.max()) if norms.size else 1.0)
-    M[:, negligible] = 0.0
-    scale = np.where(negligible, 1.0, norms)
-    _, s, vt = np.linalg.svd(M / scale, full_matrices=True)
-    # Domain normals come from finite differences of the SDF (error ~1e-10), so the
-    # threshold sits well above that and far below any genuine constraint.
-    rank = int(np.sum(s > 1e-7 * max(1.0, s.max() if s.size else 1.0)))
-    null = vt[rank:] / scale
-    if null.shape[0] == 0:
-        return []
-    basis = _rref(null)
+def _condition_rows(D: list[list], gal: _Galilei, state: tuple) -> list[list]:
+    """The conditions τ∂ₜa + ∂a/∂q·δq + ∂a/∂v·δv − ω×a = 0 on (τ, ω, u, c) at one state, with exact zeros.
 
-    # Check every generator again on fresh samples.
-    fresh = _sample_states(theory, 20, rng)
-    fresh_boundary = (
-        _domain_rows(theory, gal, theory.sig.domain.sample_boundary(40, rng=rng))
-        if theory.sig.domain is not None
-        else None
-    )
-    gens = []
-    for row in basis:
-        gen = gal.generator(row)
-        sub = gal.substitution(gen)
-        f = theory.numeric(cond.subs(sub))
-        if not all(_close_to_zero(f(t, q, v), np.zeros(1)) for t, q, v in fresh):
-            continue
-        if fresh_boundary is not None and not _close_to_zero(fresh_boundary @ gen.vector, np.zeros(1)):
-            continue
-        gens.append(gen)
-    return gens
+    Each entry is a sum that may cancel; it is compared with its own terms, so
+    a weak field survives next to a strong bond.
+    """
+    t, q, v = state
+    d, n = gal.dim, len(q)
+    turns = [gal.turn(k) for k in range(_rotation_count(d))]
+    rows = []
+    for i, row in enumerate(D):
+        aq, av, at, a = row[:n], row[n:2 * n], row[2 * n], [x[2 * n + 1] for x in D]
+        block, axis = i - i % d, i % d
+
+        def total(terms: list) -> object:
+            out = mpmath.fsum(terms)
+            return mpmath.mpf(0) if is_zero(out, size(terms)) else out
+
+        rotation = [
+            total([aq[j] * R[j % d][m] * q[j - j % d + m] for j in range(n) for m in range(d) if R[j % d][m]]
+                  + [av[j] * R[j % d][m] * v[j - j % d + m] for j in range(n) for m in range(d) if R[j % d][m]]
+                  + [-R[axis][m] * a[block + m] for m in range(d) if R[axis][m]])
+            for R in turns
+        ]
+        boost = [total([aq[j] * t for j in range(k, n, d)] + [av[j] for j in range(k, n, d)]) for k in range(d)]
+        shift = [total([aq[j] for j in range(k, n, d)]) for k in range(d)]
+        rows.append([at, *rotation, *boost, *shift])
+    return rows
 
 
-def _discrete(theory: Theory, rng: np.random.Generator) -> tuple[bool, bool]:
-    a = theory.acceleration_function
-    states = _sample_states(theory, 20, rng)
-    parity = all(
-        _close_to_zero(a(t, -q, -v) + a(t, q, v), np.abs(a(t, q, v))) for t, q, v in states
-    )
-    time_rev = all(
-        _close_to_zero(a(-t, q, -v) - a(t, q, v), np.abs(a(t, q, v))) for t, q, v in states
-    )
+def _symmetry_generators(theory: Theory, gal: _Galilei, motion: ExactMotion, rng: np.random.Generator) -> list[Generator]:
+    columns = len(gal.params)
+    n = theory.sig.q.shape[0]
+    rows: list[list] = []
+    # Twice as many states as needed to fix the generators: the surplus tests them.
+    for state, D in motion.samples(at_least=2 * (columns // n + 2)):
+        rows += _condition_rows(D, gal, state)
+    basis = sp.Matrix([[rational(x) for x in b] for b in null_space(rows, columns)])
+    domain = theory.sig.domain
+    if domain is not None and basis.shape[0]:
+        # The boundary is known through finite differences of the SDF (error ~1e-10), so this part is approximate.
+        D = _domain_rows(theory, gal, domain.sample_boundary(120, rng=rng)) @ np.array(basis, dtype=float).T
+        norms = np.linalg.norm(D, axis=0)
+        unit = np.where(norms <= 1e-8 * max(1.0, norms.max()), 1.0, norms)
+        D = np.where(norms <= 1e-8 * max(1.0, norms.max()), 0.0, D)
+        _, sv, vt = np.linalg.svd(D / unit, full_matrices=True)
+        keep = _rref(vt[int(np.sum(sv > 1e-7 * max(1.0, sv.max()))):] / unit)
+        if keep.shape[0] == 0:
+            return []
+        basis = sp.Matrix([[sp.nsimplify(x, rational=True, tolerance=1e-8) for x in row] for row in keep]) * basis
+    return [gal.generator([float(x) for x in basis.row(i)], tuple(basis.row(i))) for i in range(basis.shape[0])]
+
+
+def _discrete(motion: ExactMotion) -> tuple[bool, bool]:
+    sig, a = motion.sig, motion.theory.acceleration
+    flip = {x: -x for x in (*sig.q, *sig.v)}
+    back = {x: -x for x in (sig.t, *sig.v)}
+    three = sp.Matrix.hstack(sp.Matrix(a), sp.Matrix(a.subs(flip, simultaneous=True)), sp.Matrix(a.subs(back, simultaneous=True)))
+    parity = time_rev = True
+    for _, rows in motion.evaluate(Generic(sig, three, motion.rng), at_least=6):
+        scale = size(x for row in rows for x in row)
+        parity &= all(is_zero(here + mirrored, scale) for here, mirrored, _ in rows)
+        time_rev &= all(is_zero(here - reversed_, scale) for here, _, reversed_ in rows)
     return parity, time_rev
 
 
@@ -309,14 +335,14 @@ def _total_derivative_potential(theory: Theory, dL: sp.Expr) -> sp.Expr | None:
     return sp.simplify(F)
 
 
-def _verify_conserved(theory: Theory, C: sp.Expr, rng: np.random.Generator) -> bool:
+def _verify_conserved(theory: Theory, C: sp.Expr, motion: ExactMotion) -> bool:
+    """dC/dt = 0 along the motion, compared with the terms that must cancel."""
     sig = theory.sig
-    a = sig.substitute(theory.acceleration)
-    terms = [sp.diff(C, sig.t), sp.Matrix([sp.diff(C, s) for s in sig.q]).dot(sig.v), sp.Matrix([sp.diff(C, s) for s in sig.v]).dot(a)]
-    fs = [theory.numeric(term) for term in terms]
-    for t, q, v in _sample_states(theory, 25, rng):
-        vals = np.array([float(f(t, q, v)) for f in fs])
-        if abs(vals.sum()) > 1e-7 * (1.0 + np.abs(vals).sum()):
+    rates = [sp.diff(C, x) for x in (sig.t, *sig.q, *sig.v)]
+    pairs = Generic(sig, sp.Matrix([rates, [1, *sig.v, *theory.acceleration]]).T, motion.rng)
+    for _, rows in motion.evaluate(pairs, at_least=6):
+        terms = [g * w for g, w in rows]
+        if abs(mpmath.fsum(terms)) > mpmath.mpf(10) ** -45 * size(terms):
             return False
     return True
 
@@ -334,7 +360,8 @@ def _charge_name(gen: Generator) -> str:
     return "charge of " + name
 
 
-def _conserved(theory: Theory, gal: _Galilei, gens: list[Generator], rng: np.random.Generator) -> tuple[list[ConservedQuantity], list[Generator]]:
+def _conserved(theory: Theory, gal: _Galilei, gens: list[Generator],
+               motion: ExactMotion) -> tuple[list[ConservedQuantity], list[Generator]]:
     sig = theory.sig
     q, v, t = sig.q, sig.v, sig.t
     L = sig.substitute(theory.lagrangian)
@@ -356,14 +383,63 @@ def _conserved(theory: Theory, gal: _Galilei, gens: list[Generator], rng: np.ran
         name = _charge_name(gen)
         if name == "energy" or name.startswith("centre-of-mass"):
             C = -C  # conventional signs: h = v·p − L and K = m q − t p
-        if C.is_constant() or not _verify_conserved(theory, C, rng):
+        if C.is_constant() or not _verify_conserved(theory, C, motion):
             missing.append(gen)
             continue
         found.append(ConservedQuantity(name, C, gen))
     return found, missing
 
 
-def symmetries(theory: Theory, seed: int = 0) -> SymmetryReport:
+def _poisson_checks(theory: Theory, gal: _Galilei, conserved: list[ConservedQuantity],
+                    rng: np.random.Generator) -> list[bool | None]:
+    """The other direction of Noether: the Poisson flow of each charge must reproduce its generator.
+
+    On phase space a charge C generates δq = ∂C/∂p. For a spatial generator this
+    must equal δqᵢ = ω×qᵢ + u t + c; for time translation it must equal q̇.
+    Signs are conventions, so a match up to an overall ±1 counts.
+    """
+    from phi.mechanics.core import Lagrangian, grad
+
+    sig = theory.sig
+    space = theory.phase_space
+    lag = Lagrangian(space, sig.substitute(theory.lagrangian), sig.substitute(theory.generalized_force))
+    try:
+        _, v_of_p = lag.legendre
+    except ValueError:
+        return [None] * len(conserved)
+    args = (space.t, *space.q, *space.p)
+    masses = np.abs(np.array(lag.metric.diagonal(), dtype=float)).ravel()  # momenta of ordinary velocities
+    out: list[bool | None] = []
+    for c in conserved:
+        g = c.generator
+        if abs(g.tau) > _TOL and (np.linalg.norm(g.vector[1:]) > _TOL):
+            out.append(None)  # combined time shift and spatial motion: not checked
+            continue
+        flow = grad(lag.to_phase_space(c.expression), space.p)
+        if abs(g.tau) > _TOL:
+            target = v_of_p
+        else:
+            sub = {k: sp.nsimplify(val, rational=True) for k, val in gal.substitution(g).items()}
+            target = gal.dq(space.q, space.t).subs(sub)
+        f = sp.lambdify(args, list(flow), "numpy")
+        h = sp.lambdify(args, list(target), "numpy")
+        k = space.q.shape[0]
+        ok, sign = True, None
+        for _ in range(12):
+            point = (float(rng.uniform(-2, 2)), *(rng.normal(scale=1.5, size=k) + 0.37), *(masses * rng.normal(size=k)))
+            a = np.array(np.broadcast_arrays(*f(*point)), dtype=float).ravel()
+            b = np.array(np.broadcast_arrays(*h(*point)), dtype=float).ravel()
+            scale = 1.0 + np.abs(b).max()
+            if sign is None:
+                sign = 1.0 if np.abs(a - b).max() <= np.abs(a + b).max() else -1.0
+            if np.abs(a - sign * b).max() > 1e-7 * scale:
+                ok = False
+                break
+        out.append(ok)
+    return out
+
+
+def symmetries(theory: Theory, seed: int = 0, poisson_check: bool = True) -> SymmetryReport:
     """Compute the symmetries and conserved quantities of a theory.
 
     Uses the parameter values of the theory, so the result describes this
@@ -373,7 +449,11 @@ def symmetries(theory: Theory, seed: int = 0) -> SymmetryReport:
     """
     rng = np.random.default_rng(seed)
     gal = _Galilei(theory)
-    gens = _symmetry_generators(theory, gal, rng)
-    parity, time_rev = _discrete(theory, rng)
-    conserved, missing = _conserved(theory, gal, gens, rng)
-    return SymmetryReport(tuple(gens), parity, time_rev, tuple(conserved), tuple(missing))
+    motion = ExactMotion(theory, seed)
+    with mpmath.workdps(DIGITS):
+        gens = _symmetry_generators(theory, gal, motion, rng)
+        parity, time_rev = _discrete(motion)
+        conserved, missing = _conserved(theory, gal, gens, motion)
+    checks = _poisson_checks(theory, gal, conserved, rng) if poisson_check and conserved else []
+    variational = all(x == 0 for x in theory.generalized_force)
+    return SymmetryReport(tuple(gens), parity, time_rev, tuple(conserved), tuple(missing), tuple(checks), variational)

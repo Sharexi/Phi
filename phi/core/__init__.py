@@ -15,6 +15,7 @@ from phi.core.description import (
     identity,
 )
 from phi.core.euclidean import FRAME, POINT, VECTOR, frame, rigid_transition, rotation_2d
+from phi.core.refusal import Finding, Refusal
 from phi.core.units import Dimension, DimensionError, Q, Quantity, dimension_of, parse_unit
 
 __all__ = [
@@ -25,6 +26,8 @@ __all__ = [
     "Atlas",
     "Described",
     "Dimension",
+    "Finding",
+    "Refusal",
     "DimensionError",
     "Q",
     "Quantity",

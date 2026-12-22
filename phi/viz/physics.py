@@ -125,3 +125,28 @@ def plot_conserved(traj: Trajectory, quantities: Sequence[ConservedQuantity], ma
     fig.supylabel("change from initial value", color=S.TEXT_SECONDARY, fontsize=9)
     fig.tight_layout()
     return fig
+
+
+def plot_system(traj: Trajectory, species: Sequence[Sequence[int]], labels: Sequence[str] | None = None,
+                ax: Any = None) -> Any:
+    """Paths of every particle in a 2D system, one colour per species.
+
+    Identical particles share a colour on purpose: their labels are descriptors,
+    so the picture should not tell them apart any more than the physics does.
+    """
+    d = traj.theory.sig.dim
+    if d != 2:
+        raise ValueError("plot_system draws 2D systems.")
+    ax = ax if ax is not None else S.new_axes(size=(6.0, 5.0))
+    for s, group in enumerate(species):
+        color = S.CATEGORICAL[s % S.MAX_COLORED]
+        for k, i in enumerate(group):
+            q, _ = traj.particle(i)
+            label = (labels[s] if labels else f"species {s + 1}") if k == 0 else None
+            ax.plot(q[:, 0], q[:, 1], lw=1.6, color=color, label=label, alpha=0.9)
+            ax.scatter(*q[0], s=36, facecolor=S.SURFACE, edgecolor=color, linewidth=2, zorder=5)
+            ax.scatter(*q[-1], s=36, color=color, edgecolor=S.SURFACE, linewidth=1.5, zorder=5)
+    ax.set_xlabel("x  [m]")
+    ax.set_ylabel("y  [m]")
+    ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1.0, 1.0), fontsize=8.5, labelcolor=S.TEXT_PRIMARY)
+    return ax

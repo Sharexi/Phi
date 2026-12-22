@@ -29,6 +29,7 @@ from phi.core.description import Description, DescriptionKind
 from phi.core.units import Dimension, Quantity
 from phi.geometry import Box2D, Difference, Disk, Domain, Intersection, Interval, Union
 from phi.ir import expr as E
+from phi.ir.checks import compare_derived, same_expression
 from phi.ir.definitions import COUPLINGS
 from phi.particle.library import LIBRARY
 
@@ -141,6 +142,10 @@ def _derived(world: Any, holonomy_resolution: int) -> dict[str, Any]:
     th = world.theory()
     units = th.check_units()  # raises if inconsistent
     report = symmetries(th)
+    total = sum(th.forces.values(), sp.zeros(th.sig.dim, 1))
+    m_a = th.mass * th.acceleration
+    if not same_expression(E.to_data(E.from_sympy(total)), E.to_data(E.from_sympy(m_a)), th.sig):
+        raise RuntimeError("The forces of the fields do not add up to m q̈; the derivation is inconsistent.")
     out: dict[str, Any] = {
         "equation_of_motion": {
             "acceleration": E.to_data(E.from_sympy(th.acceleration)),
@@ -154,7 +159,8 @@ def _derived(world: Any, holonomy_resolution: int) -> dict[str, Any]:
         "forces": {
             "by_field": {name: E.to_data(E.from_sympy(F)) for name, F in th.forces.items()},
             "chart": "cartesian",
-            "provenance": {"method": "dL_dq_minus_ddt_dL_dv_plus_Q", "verified": {"sum_equals_m_a": True}},
+            "provenance": {"method": "dL_dq_minus_ddt_dL_dv_plus_Q", "from": ["fields"],
+                           "verified": {"sum_equals_m_a": True}},
         },
         "symmetries": {
             "generators": [
@@ -171,7 +177,8 @@ def _derived(world: Any, holonomy_resolution: int) -> dict[str, Any]:
         },
         "conserved": [
             {"name": c.name, "expression": E.to_data(E.from_sympy(c.expression)),
-             "provenance": {"method": "noether", "verified": {"along_equation_of_motion": True}}}
+             "provenance": {"method": "noether", "from": ["fields", "symmetries"],
+                            "verified": {"along_equation_of_motion": True}}}
             for c in report.conserved
         ],
         "units": {"lagrangian_terms": units.lagrangian_terms, "forces": units.forces},
@@ -182,7 +189,8 @@ def _derived(world: Any, holonomy_resolution: int) -> dict[str, Any]:
             "betti": list(content.betti),
             "holonomies_Wb": content.holonomies.tolist(),
             "resolution": holonomy_resolution,
-            "provenance": {"method": "line_integrals_of_A_on_H1_basis", "verified": {"gauge_invariant": True}},
+            "provenance": {"method": "line_integrals_of_A_on_H1_basis", "from": ["fields", "signature.domain"],
+                           "verified": {"gauge_invariant": True}},
         }
     return out
 
@@ -245,31 +253,24 @@ def from_document(doc: dict[str, Any]) -> Any:
 
 
 def verify(doc: dict[str, Any]) -> dict[str, bool]:
-    """Rebuild the world, re-derive everything, and compare with the document's derived blocks."""
+    """Rebuild the world, re-derive everything, and compare every derived block by content.
+
+    Works for single particles and particle systems. Returns one verdict per
+    block (`phi.ir.checks`): missing, unknown or malformed blocks are False.
+    """
     if "derived" not in doc:
         raise ValueError("The document has no derived blocks to verify.")
-    world = from_document(doc)
-    fresh = _derived(world, doc["derived"].get("gauge_invariant_content", {}).get("resolution", 40))
     old = doc["derived"]
-    th = world.theory()
-    env = {str(s): s for s in th.sig.dims}
+    if doc.get("construction") == "particle_system":
+        from phi.system import document as system_document
 
-    def same_expr(a: dict[str, Any], b: dict[str, Any]) -> bool:
-        ea = sp.Matrix([E.to_sympy(E.from_data(a), env, th.sig.dim, th.sig.q, th.sig.t)])
-        eb = sp.Matrix([E.to_sympy(E.from_data(b), env, th.sig.dim, th.sig.q, th.sig.t)])
-        return sp.simplify(ea - eb).is_zero_matrix
-
-    result = {
-        "equation_of_motion": same_expr(old["equation_of_motion"]["acceleration"],
-                                        fresh["equation_of_motion"]["acceleration"]),
-        "symmetries": sorted(g["name"] for g in old["symmetries"]["generators"])
-        == sorted(g["name"] for g in fresh["symmetries"]["generators"]),
-        "conserved": sorted(c["name"] for c in old["conserved"]) == sorted(c["name"] for c in fresh["conserved"]),
-    }
-    if "gauge_invariant_content" in old:
-        result["holonomies"] = bool(np.allclose(old["gauge_invariant_content"]["holonomies_Wb"],
-                                                fresh["gauge_invariant_content"]["holonomies_Wb"], atol=1e-9))
-    return result
+        system = system_document.from_document(doc)
+        th = system.theory()
+        return compare_derived(old, system_document.derive_blocks(th, system.roles()), th.sig)
+    world = from_document(doc)
+    content = old.get("gauge_invariant_content")
+    resolution = content.get("resolution", 40) if isinstance(content, dict) else 40
+    return compare_derived(old, _derived(world, resolution), world.theory().sig)
 
 
 def dumps(doc: dict[str, Any], indent: int | None = 2) -> str:

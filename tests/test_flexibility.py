@@ -12,7 +12,7 @@ import sympy as sp
 from phi import ir
 from phi.core.units import LENGTH, MASS, TIME, Q
 from phi.ir import expr as E
-from phi.ir.definitions import COUPLINGS, Definition, ParamSpec
+from phi.ir.definitions import COUPLINGS, INTERACTIONS, Definition, ParamSpec
 from phi.ir.document import dumps, from_document, loads, to_document, verify
 from phi.particle import World, symmetries
 from phi.particle.fields import FIELD_SLOTS, Field
@@ -47,8 +47,11 @@ def args_for(d: Definition) -> dict:
     return args
 
 
+FIELD_DEFINITIONS = sorted(n for n, d in LIBRARY.items() if d.coupling in COUPLINGS)
+
+
 class TestLibraryIsData:
-    @pytest.mark.parametrize("name", sorted(LIBRARY))
+    @pytest.mark.parametrize("name", FIELD_DEFINITIONS)
     def test_every_definition_is_well_typed_with_dimensions(self, name: str) -> None:
         f = instantiate(name, **args_for(LIBRARY[name]))
         f.check_types()
@@ -56,7 +59,7 @@ class TestLibraryIsData:
     @pytest.mark.parametrize("name", sorted(LIBRARY))
     def test_definitions_use_only_kernel_operations_and_couplings(self, name: str) -> None:
         d = LIBRARY[name]
-        assert d.coupling in COUPLINGS
+        assert d.coupling in COUPLINGS + INTERACTIONS
         for _, node in d.fields:
             assert ops(node) <= KERNEL_OPS
 

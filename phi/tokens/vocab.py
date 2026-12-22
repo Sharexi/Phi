@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from phi.ir.definitions import COUPLINGS
+from phi.ir.definitions import COUPLINGS, INTERACTIONS
 from phi.particle.fields import FIELD_SLOTS
 
 KERNEL_OPS = ("pi", "origin", "add", "sub", "mul", "pow", "sin", "cos", "exp", "log", "abs",
@@ -28,14 +28,18 @@ def _exp_token(e: Fraction) -> str:
 
 def _build() -> list[str]:
     toks = ["PAD", "BOS", "EOS", "SEP", "NONE", "END"]
-    toks += ["CONSTRUCTION_point_particle", "LAYER_classical", "LAYER_quantum", "VIEW_declared", "VIEW_invariant"]
+    toks += ["CONSTRUCTION_point_particle", "CONSTRUCTION_particle_system", "LAYER_classical", "LAYER_quantum", "VIEW_declared", "VIEW_invariant"]
     toks += ["SIGNATURE", "PARTICLE", "FIELDS", "FIELD", "END_FIELD", "LIBRARY", "DEF", "END_DEF", "PARAMS",
              "AS_DEFINED", "LAW", "FORCE", "SYMMETRIES", "CONSERVED", "HOLONOMIES", "BETTI", "CHART_cartesian"]
     toks += [f"DIM_{d}" for d in (1, 2, 3)] + ["FRAME", "DOMAIN", "ALL_SPACE"]
     toks += ["G_Interval", "G_Box2D", "G_Disk", "G_Difference", "G_Union", "G_Intersection"]
     toks += ["MASS", "CHARGE", "INLINE"]
-    toks += [f"COUPLING_{c}" for c in COUPLINGS]
+    toks += ["PARTICLES", "END_PARTICLES", "SPECIES", "END_SPECIES", "MULTIPLICITY"]
+    toks += [f"COUPLING_{c}" for c in COUPLINGS + INTERACTIONS]
     toks += [f"SLOT_{s}" for c in COUPLINGS for s in FIELD_SLOTS[c]]
+    toks += [f"SLOT_{s}" for s in ("kappa", "mu", "ref")]  # of a static field equation
+    toks += ["INTERACTIONS", "PAIR_LAW", "END_PAIR_LAW", "SYM_y", "EDGES", "GRAPH", "EDGE", "ROLES", "END_GRAPH"]
+    toks += [f"OTHER_{k}" for k in range(3)]  # coordinates of the other particle of a pair
     toks += [f"GAUGE_{i}" for i in range(MAX_GAUGES)]
     toks += ["DEPENDS_origin", "DEPENDS_chart", "DEPENDS_gauge"]
     toks += ["KIND_scalar", "KIND_vector", "KIND_point", "POSITIVE", "DIMENSION", "END_DIM"]

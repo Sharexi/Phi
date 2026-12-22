@@ -163,3 +163,43 @@ class TestDecorations:
         traj = Problem(w.theory(), [1, 0], [0, 1]).solve(1.0, steps=10)
         decs = trajectory_decorations(traj, start_key=100)
         assert len(decs) == 11 and decs[0].role == "state" and decs[0].value.size == 5
+
+
+class TestFieldsOfTheSameKind:
+    """Two fields with the same name must both keep their force, everywhere."""
+
+    def world(self):
+        from phi.core.units import Q
+        from phi.particle import UniformGravity, World
+
+        w = World(3)
+        w.particle(Q(2.0, "kg"))
+        return w.add(UniformGravity(Q([0, 0, -4.0], "m/s^2"))).add(UniformGravity(Q([0, 0, -5.0], "m/s^2")))
+
+    def test_every_force_is_kept(self) -> None:
+        import sympy as sp
+
+        th = self.world().theory()
+        assert len(th.forces) == 2
+        total = sum(th.forces.values(), sp.zeros(3, 1))
+        assert sp.simplify(total - th.mass * th.acceleration) == sp.zeros(3, 1)
+
+    def test_documents_and_invariant_tokens(self) -> None:
+        from phi.ir.document import to_document, verify
+        from phi.tokens import encode
+
+        doc = to_document(self.world(), derive=True)
+        assert len(doc["derived"]["forces"]["by_field"]) == 2
+        assert all(verify(doc).values())
+        assert encode(doc, "invariant").tokens.count("FORCE") == 2
+
+    def test_systems_report_both(self) -> None:
+        from phi.core.units import Q
+        from phi.system import System
+
+        s = System(3)
+        s.particle(Q(2.0, "kg"))
+        for f in self.world().fields:
+            s.add(f)
+        assert {"uniform gravity", "uniform gravity (2)"} <= set(s.theory().check_units())
+

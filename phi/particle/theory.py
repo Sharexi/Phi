@@ -16,6 +16,7 @@ import numpy as np
 import sympy as sp
 
 from phi.core.units import ACCELERATION, ENERGY, FORCE, DimensionError, dimension_of
+from phi.mechanics.core import Hamiltonian, Lagrangian, PhaseSpace
 from phi.particle.fields import Contribution
 from phi.particle.signature import Signature
 
@@ -90,22 +91,43 @@ class Theory:
         """h = v·p − L."""
         return sp.simplify(self.sig.v.dot(self.momentum) - self.lagrangian)
 
+    # ------------------------------------------------------------------
+    # The mechanics core: Lagrangian and Hamiltonian descriptors
+    # ------------------------------------------------------------------
+
+    @cached_property
+    def phase_space(self) -> PhaseSpace:
+        """Coordinates of TQ and T*Q (Q is the particle's configuration space)."""
+        return PhaseSpace.from_coordinates(self.sig.t, self.sig.q, self.sig.v)
+
+    @cached_property
+    def lagrangian_descriptor(self) -> Lagrangian:
+        """The Lagrangian descriptor on TQ, with the dissipative generalized force."""
+        return Lagrangian(self.phase_space, self.lagrangian, self.generalized_force)
+
+    @cached_property
+    def hamiltonian_descriptor(self) -> Hamiltonian:
+        """The Hamiltonian descriptor on T*Q, by the Legendre transform."""
+        return self.lagrangian_descriptor.hamiltonian()
+
+    @property
+    def hamiltonian(self) -> sp.Expr:
+        """H(t, q, p)."""
+        return self.hamiltonian_descriptor.H
+
+    @property
+    def kinetic_metric(self) -> sp.Matrix:
+        """The kinetic metric g = ∂²L/∂v∂v (m times the identity for a free particle)."""
+        return self.lagrangian_descriptor.metric
+
+    def poisson(self, f: sp.Expr, h: sp.Expr) -> sp.Expr:
+        """The canonical Poisson bracket of two functions on phase space."""
+        return self.hamiltonian_descriptor.poisson(f, h)
+
     @cached_property
     def acceleration(self) -> sp.Matrix:
-        """q̈ = a(t, q, v), derived from the Euler–Lagrange equations."""
-        sig, L = self.sig, self.lagrangian
-        v, q, t = sig.v, sig.q, sig.t
-        p = sp.Matrix([sp.diff(L, s) for s in v])
-        M = p.jacobian(v)
-        rhs = (
-            self.generalized_force
-            + sp.Matrix([sp.diff(L, s) for s in q])
-            - p.jacobian(q) * v
-            - sp.diff(p, t)
-        )
-        if M.det() == 0:
-            raise ValueError("The Lagrangian is degenerate in the velocities.")
-        return sp.simplify(M.LUsolve(rhs))
+        """q̈ = a(t, q, v), derived from the Euler–Lagrange equations by the mechanics core."""
+        return self.lagrangian_descriptor.acceleration
 
     # ------------------------------------------------------------------
     # Mechanics: forces, power, angular momentum, torque

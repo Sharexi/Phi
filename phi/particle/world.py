@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from phi.core.description import Description
 from phi.core.euclidean import frame as make_frame
 from phi.core.units import CHARGE, MASS, Quantity
 from phi.geometry.base import Domain
-from phi.particle.fields import Field
+from phi.particle.fields import Field, distinct_names
 from phi.particle.signature import Signature
 from phi.particle.theory import Theory
 
@@ -82,12 +82,12 @@ class World:
             charge = sig.declare("q", self._particle.charge, CHARGE)
             couplings["charge"] = charge
         contributions = []
-        for field in self.fields:
+        for field, name in zip(self.fields, distinct_names(f.name for f in self.fields)):
             need = field.couples_through
             if need is not None and need not in couplings:
                 raise ValueError(
                     f"{field.name} couples through the particle's {need}, "
                     f"which was not given."
                 )
-            contributions.append(field.contribute(sig, couplings))
+            contributions.append(replace(field.contribute(sig, couplings), name=name))
         return Theory(sig, m, charge, contributions)

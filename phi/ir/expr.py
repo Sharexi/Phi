@@ -238,12 +238,15 @@ ORIGIN = Node("origin")
 Q, V, T = sym("q"), sym("v"), sym("t")
 #: A point of space at which a field is evaluated (fields are defined on space, not on the particle).
 X = sym("x")
+#: The position of the other particle, in a pair interaction.
+Y = sym("y")
 MASS, CHARGE = sym("m"), sym("charge")
 
 #: Types of the placeholders every particle expression may use.
 BASE_TYPES: dict[str, Type] = {
     "q": Type(POINT, LENGTH),
     "x": Type(POINT, LENGTH),
+    "y": Type(POINT, LENGTH),
     "v": Type(VECTOR, VELOCITY),
     "t": Type(SCALAR, TIME),
     "m": Type(SCALAR, MASS_DIM),

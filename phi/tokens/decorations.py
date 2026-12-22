@@ -25,7 +25,7 @@ class Decoration:
 
     Attributes:
         key: Binding key (the k of REF_k in the structure tokens).
-        role: What it is: "param", "geometry", "number", "holonomy", "generator", "state".
+        role: What it is: "param", "geometry", "number", "holonomy", "generator", "state", "count".
         value: The physical values, float64, flat.
         dimension: SI exponents [L, M, T, I, Theta, N, J], as strings.
         exact: Exact rational form for numbers that came from exact constants, else None.
@@ -50,7 +50,7 @@ class Decoration:
         return self.value / 10.0**self.log10_scale
 
 
-ROLES = ("param", "geometry", "number", "holonomy", "generator", "state")
+ROLES = ("param", "geometry", "number", "holonomy", "generator", "state", "count")
 
 
 def pack(decorations: list[Decoration], width: int | None = None) -> dict[str, np.ndarray]:

@@ -13,6 +13,7 @@ from fractions import Fraction
 from phi.core.description import Description
 from phi.core.units import (
     ACCELERATION,
+    CHARGE,
     ELECTRIC_POTENTIAL,
     LENGTH,
     MAGNETIC_FIELD,
@@ -23,7 +24,7 @@ from phi.core.units import (
     Quantity,
 )
 from phi.ir import expr as E
-from phi.ir.definitions import Definition, ParamSpec
+from phi.ir.definitions import INTERACTIONS, Definition, ParamSpec
 from phi.ir.expr import ORIGIN, PI, X
 
 _half = E.num(Fraction(1, 2))
@@ -105,6 +106,58 @@ define(Definition(
 ))
 
 
+# Interactions between particles. A sourced one declares the static field equation
+#   (−∇² + mu²) u = kappa · (density of mass or charge),
+# and its pair potential is derived with the Green's function; `ref` is the distance
+# where the potential is set to zero, needed in 2D and without effect on the forces.
+_sep = (X - E.Y).norm()
+_G3 = LENGTH**3 / MASS / TIME**2
+_EPS3 = CHARGE**2 * TIME**2 / MASS / LENGTH**3
+define(Definition(
+    "NewtonianInteraction", "Mutual Newtonian gravity in 3D: ∇²Φ_g = 4πG ρ_m.",
+    (ParamSpec("G", "scalar", _G3, positive=True),),
+    (("kappa", -E.num(4) * PI * _p("G")),),
+    "sourced_mass", label="mutual gravity",
+))
+define(Definition(
+    "NewtonianInteraction2D", "Mutual gravity in the plane: ∇²Φ_g = 4πG ρ_m, a logarithmic potential.",
+    (ParamSpec("G", "scalar", _G3 / LENGTH, positive=True), ParamSpec("r0", "scalar", LENGTH, positive=True)),
+    (("kappa", -E.num(4) * PI * _p("G")), ("ref", _p("r0"))),
+    "sourced_mass", label="mutual gravity",
+))
+define(Definition(
+    "CoulombInteraction", "Electrostatics of the charges in 3D: −∇²φ = ρ_e / ε₀.",
+    (ParamSpec("eps0", "scalar", _EPS3, positive=True),),
+    (("kappa", E.num(1) / _p("eps0")),),
+    "sourced_charge", label="Coulomb interaction",
+))
+define(Definition(
+    "CoulombInteraction2D", "Electrostatics in the plane: −∇²φ = ρ_e / ε₀, a logarithmic potential.",
+    (ParamSpec("eps0", "scalar", _EPS3 * LENGTH, positive=True), ParamSpec("r0", "scalar", LENGTH, positive=True)),
+    (("kappa", E.num(1) / _p("eps0")), ("ref", _p("r0"))),
+    "sourced_charge", label="Coulomb interaction",
+))
+define(Definition(
+    "ScreenedCoulombInteraction", "Coulomb interaction screened over a length λ: (−∇² + 1/λ²) φ = ρ_e / ε₀.",
+    (ParamSpec("eps0", "scalar", _EPS3, positive=True), ParamSpec("lam", "scalar", LENGTH, positive=True)),
+    (("kappa", E.num(1) / _p("eps0")), ("mu", E.num(1) / _p("lam"))),
+    "sourced_charge", label="screened Coulomb interaction",
+))
+define(Definition(
+    "SpringInteraction", "A spring of rest length L0 between every two particles: U = ½ k (|X − Y| − L0)².",
+    (ParamSpec("k", "scalar", MASS / TIME**2), ParamSpec("L0", "scalar", LENGTH)),
+    (("U", _half * _p("k") * (_sep - _p("L0")) ** 2),),
+    "pair", label="spring",
+))
+define(Definition(
+    "LennardJonesInteraction", "U = 4ε((σ/r)¹² − (σ/r)⁶), with r = |X − Y|.",
+    (ParamSpec("eps", "scalar", MASS * LENGTH**2 / TIME**2, positive=True),
+     ParamSpec("sigma", "scalar", LENGTH, positive=True)),
+    (("U", E.num(4) * _p("eps") * ((_p("sigma") / _sep) ** 12 - (_p("sigma") / _sep) ** 6)),),
+    "pair", label="Lennard-Jones interaction",
+))
+
+
 def instantiate(definition: str | Definition, **args: Quantity):
     """Create the field described by a definition: a library name, or any `Definition` object.
 
@@ -122,6 +175,11 @@ def instantiate(definition: str | Definition, **args: Quantity):
     extra = set(args) - {s.name for s in d.params}
     if extra:
         raise ValueError(f"{name} has no parameters {sorted(extra)}.")
+    if d.coupling in INTERACTIONS:
+        from phi.system.interactions import Interaction
+
+        return Interaction(d.label or d.name, d.name, d.coupling, args, d.field_map(),
+                           positive=frozenset(s.name for s in d.params if s.positive))
     return Field(
         d.label or d.name, d.name, d.coupling, args, d.field_map(),
         points=frozenset(s.name for s in d.params if s.kind == "point"),
