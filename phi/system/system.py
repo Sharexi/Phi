@@ -44,12 +44,13 @@ from phi.core.units import (
 )
 from phi.geometry.base import Domain
 from phi.core.refusal import refuse
+from phi.mechanics.branches import per_branch, tidy
 from phi.mechanics.core import Hamiltonian, Lagrangian, PhaseSpace
 from phi.particle.fields import Contribution, Field, distinct_names
 from phi.particle.signature import AXES, Signature
 from phi.particle.world import Particle
 from phi.system.graph import InteractionGraph, interaction_graph
-from phi.system.interactions import Interaction, vanishes
+from phi.system.interactions import DISTANCE, Interaction, along_separation, in_distance, vanishes
 
 
 class SystemSignature(Signature):
@@ -296,7 +297,7 @@ class SystemTheory:
             for (i, j) in term.potentials:
                 for a, b in ((i, j), (j, i)):
                     block = slice(a * self.sig.dim, (a + 1) * self.sig.dim)
-                    force = sp.simplify(self.pair_force(a, b, term.name)) / self.masses[a]
+                    force = self.pair_force(a, b, term.name) / self.masses[a]
                     out[block, 0] = out[block, 0] + force
         return out
 
@@ -342,19 +343,30 @@ class SystemTheory:
         """Total force on particle i, mᵢ q̈ᵢ."""
         return self.masses[i] * self.acceleration_of(i)
 
+    @cached_property
+    def central_bonds(self) -> list[tuple[int, int, sp.Expr]]:
+        """(i, j, U) for the pair potentials that depend on the distance alone."""
+        return [(i, j, U) for term in self.interactions for (i, j), U in term.potentials.items()
+                if in_distance(U, self.sig.position(i) - self.sig.position(j), self.sig.position(j) - self.sig.position(i))
+                is not None]
+
     def pair_force(self, i: int, j: int, interaction: str | None = None) -> sp.Matrix:
         """The force on particle i due to particle j, −∂U/∂qᵢ, from one interaction or from all."""
         U = sum((term.potentials.get((min(i, j), max(i, j)), 0) for term in self.interactions
                  if interaction in (None, term.name)), sp.Integer(0))
-        return -sp.Matrix([sp.diff(U, s) for s in self.sig.position(i)])
+        apart = self.sig.position(i) - self.sig.position(j)
+        central = along_separation(U, apart, self.sig.position(j) - self.sig.position(i))
+        if central is None:
+            return per_branch(lambda u: -sp.Matrix([sp.diff(u, s) for s in self.sig.position(i)]), U)
+        return central.subs(DISTANCE, sp.sqrt(apart.dot(apart))) * apart
 
     def internal_force_on(self, i: int) -> sp.Matrix:
         """The force on particle i from all the others."""
-        return -sp.Matrix([sp.diff(self.interaction_energy, s) for s in self.sig.position(i)])
+        return sum((self.pair_force(i, j) for j in range(self.N) if j != i), sp.zeros(self.sig.dim, 1))
 
     def external_force_on(self, i: int) -> sp.Matrix:
         """The force on particle i from the external fields."""
-        return sp.simplify(self.force_on(i) - self.internal_force_on(i))
+        return tidy(self.force_on(i) - self.internal_force_on(i))
 
     @property
     def total_external_force(self) -> sp.Matrix:
@@ -369,7 +381,13 @@ class SystemTheory:
         out = {}
         for term in self.interactions:
             weak = strong = True
-            for i, j in term.potentials:
+            for i, j, U in ((i, j, U) for (i, j), U in term.potentials.items()):
+                here, there = self.sig.position(i), self.sig.position(j)
+                if in_distance(U, here - there, there - here) is not None:
+                    continue  # a function of |Δr| is unchanged by translations and rotations
+                if self.sig.substitute(U).has(sp.Abs, sp.sign):
+                    raise refuse("unsupported", term.name, "the third law across a surface is decided only for bonds "
+                                 "that depend on |Δr| alone")
                 on_i, on_j = self.pair_force(i, j, term.name), self.pair_force(j, i, term.name)
                 weak &= vanishes(on_i + on_j, self.sig, on_i)
                 if self.sig.dim > 1:

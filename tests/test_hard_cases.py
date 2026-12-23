@@ -219,3 +219,26 @@ class TestFeaturesInTheWay:
         rest = Problem(theory, half.q[-1], half.v[-1]).solve(50.0, 20000)
         assert np.allclose(whole.v[-1], rest.v[-1], atol=1e-5)
         assert abs(whole.v[-1, 1]) > 0.1
+
+
+class TestManyPeaks:
+    """Sixth round, S and T: several peaks between the two ends of a step."""
+
+    def final_speed(self, shape, params, T=100.0) -> float:
+        def U(x, t, p):
+            return -p["F"] * (x - ORIGIN)[0] * shape(t, p)
+        return Problem(single(ExternalPotential(U, {"F": Q(1.0, "N"), **params}), dim=1), [0.0], [0.0]).solve(T).v[-1, 0]
+
+    def test_a_train_of_pulses(self) -> None:
+        v = self.final_speed(lambda t, p: E.exp(p["k"] * (E.cos(2 * E.PI * t / p["P"]) - 1)),
+                             {"k": Q(1e6, "1"), "P": Q(0.05, "s")}, T=5.0)
+        assert v == pytest.approx(100 * 0.05 / np.sqrt(2 * np.pi * 1e6), rel=1e-5)
+
+    def test_one_exponent_with_two_peaks(self) -> None:
+        v = self.final_speed(lambda t, p: E.exp(-(((t - p["a"]) * (t - p["b"]) / p["w2"]) ** 2)),
+                             {"a": Q(50.02, "s"), "b": Q(50.07, "s"), "w2": Q(1e-6, "s^2")})
+        assert v == pytest.approx(2 * np.sqrt(np.pi) * 1e-6 / 0.05, rel=1e-6)
+
+    def test_a_very_high_power(self) -> None:
+        v = self.final_speed(lambda t, p: E.cos(t / p["s"]) ** 1000000, {"s": Q(1.0, "s")})
+        assert v == pytest.approx(31.5 * np.sqrt(2 * np.pi / 1e6), rel=1e-5)

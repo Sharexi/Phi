@@ -148,15 +148,51 @@ split.reduced_mass                 # m_1*m_2/(m_1 + m_2)
 
 ![Two bodies, and the reduced particle that reproduces their relative motion](docs/figures/two_body_reduction.png)
 
-Interactions act between every two particles, or between chosen pairs, as in `Spring(k, L).between((0, 1), (1, 2))`. Phi reads who interacts with whom in a normal form, so the same world written or numbered differently gives the same invariant tokens, while a ring of six equal masses and two separate triangles, alike particle by particle, do not.
+Interactions act between every two particles, or between chosen pairs, as in `Spring(k, L).between((0, 1), (1, 2))`. Phi reads who interacts with whom in a normal form, so the same world written or numbered differently gives the same invariant tokens (the law of each bond is written in the vector Δr between the two particles, never in its components), while a ring of six equal masses and two separate triangles, alike particle by particle, do not.
 
 The split is not always possible, and Phi says when it is not. In a uniform magnetic field, for instance, the centre of mass has its own dynamics only if all particles share the same q/m (Kohn's theorem).
 
-Constraints and rigid bodies are the next stages of [`docs/design/particle_systems.md`](docs/design/particle_systems.md).
+### Rigid bodies
+
+A body is a distribution of mass: balls, boxes and cylinders, each with its density, joined rigidly. Mass, centre, inertia and the symmetry of the shape are derived, and so are Euler's equations, directly on the rotations rather than on angles.
+
+```python
+from phi.body import *
+
+brick = Body(Part(Box(Q([0.1, 0.2, 0.3], "m")), Q(1000.0, "kg/m^3")))
+th = BodyWorld(brick).theory()
+th.angular_acceleration            # Euler's equations
+print(body_symmetries(th))         # each charge checked along the motion and by its Poisson flow
+BodyProblem(th, BodyState(omega=[1e-4, 5.0, 0.0])).solve(20.0)   # the middle axis is unstable
+```
+
+Two bodies are the same if no physics can tell them apart: a box equals its two halves joined, while a ball and a cube of equal mass and inertia, which move alike in a uniform field, are different. A field acts on every element of the body, exactly for potentials at most quadratic in position. Bodies do not touch anything yet: contact, friction and rods come later.
+
+### Special relativity
+
+Spacetime with its metric is the primitive; the Poincaré group is derived from it. A free particle is an orbit of that group, labelled by mass and spin, and a point of the orbit is a whole motion.
+
+```python
+from phi.relativity import *
+
+w = RelativisticWorld(3)                               # c is the speed of light unless given
+w.particle(Q(9.109e-31, "kg"), Q(-1.602e-19, "C"))
+w.add(UniformMagnetic(Q([0, 0, 1.0], "T")))
+th = w.theory()
+th.F, th.field_invariants                              # F = dA, and what all frames agree on
+print(relativistic_symmetries(th))                     # the part of the Poincaré algebra that keeps F, with its charges
+newtonian_limit(w)                                     # the world it tends to, with the proof
+```
+
+Newtonian mechanics is the limit c → ∞, a one-way map shown for each world. Newtonian worlds without a relativistic parent yet (gravity, action at a distance, rigid bodies) say why. See [`docs/design/relativity.md`](docs/design/relativity.md).
 
 ### Refusals
 
-A request that cannot be honoured is refused with its reason as data: the kind of problem, where it is, the rule, what was found, and what would make it valid. A motion that would leave its domain, run into a collision, or not reach the precision asked for is refused, with the last time that is valid. Every trajectory carries an estimate of its error.
+A request that cannot be honoured is refused with its reason as data: the kind of problem, where it is, the rule, what was found, and what would make it valid. A motion that runs into a singularity, or cannot reach the precision asked for, is refused with the last time that is valid. Every trajectory carries an estimate of its error.
+
+### Walls and jumps
+
+Walls of a domain are solid, and a potential may jump. In the classical layer a particle passes a jump if its normal motion has the energy for it, faster or slower, and is reflected if not; the law follows from the action. Symmetries take the surfaces into account.
 
 ## Design principles
 
@@ -175,6 +211,8 @@ The full reasoning is in [`docs/design/point_particle.md`](docs/design/point_par
 | `phi.particle` | World (with an optional domain), particle and fields (uniform and Newtonian gravity, EM potentials with gauge transformations, flux tubes, harmonic traps, media); derived equation of motion; forces per field, power, angular momentum and torque; gauge-invariant content with holonomies; symmetries computed from dynamics and domain; conserved quantities; trajectories |
 | `phi.mechanics` | The manifold formulation: phase space, Lagrangian descriptor (momentum, kinetic metric, energy function, acceleration, Legendre map), Hamiltonian descriptor (Poisson bracket, flows, generated symmetries) |
 | `phi.system` | Particle systems in external fields and in interaction: pair forces derived from field equations, third law, closure of coarse descriptions, two-body reduction; per-particle couplings, inferred species, totals (momentum, centre of mass, angular momentum, force, torque), permutation check, IR documents |
+| `phi.body` | Rigid bodies: shapes and their joining, derived mass distribution, identity and symmetry of bodies, orientations and their charts, dynamics on E³ × SO(3), symmetries and conserved quantities, trajectories, IR documents |
+| `phi.relativity` | Flat spacetime and its derived group; free particles as coadjoint orbits; charges in electromagnetic fields, in proper time or the time of a frame; symmetries with gauge-independent charges; the Newtonian limit; IR documents |
 | `phi.geometry` | Domains as signed distance functions (interval, box, disk) and CSG (union, intersection, difference) |
 | `phi.topology` | Simplicial complexes with sparse boundary operators; chains and cochains with d = ∂ᵀ (Stokes exact); homology with explicit integer H₁ cycles (exact sparse reduction); dual cohomology and periods (de Rham pairing); meshes with pose; Whitney map, Hodge star, Whitney mass matrix and harmonic forms; standard meshes and a grid mesher for SDF domains |
 | `phi.ir` | The intermediate representation: a typed expression language (scalars, vectors, points; dimensions; recorded dependence on origin and chart) in which every field is a definition, and JSON documents of whole worlds with declared and derived parts, provenance, and re-derivation checks |
@@ -184,6 +222,16 @@ The full reasoning is in [`docs/design/point_particle.md`](docs/design/point_par
 | `phi.tokenizer` | PhiTok v0.1, **superseded**: it merges theory and state into one token schema. Kept for reference until tokenization is redesigned on the new IR |
 
 ## Roadmap
+
+New layers of physics, in this order:
+
+1. Free rigid bodies (done; tokens later).
+2. Special relativity (done, version 0.1.3).
+3. Statistical mechanics, and thermodynamics derived from it.
+4. Electromagnetism with its own dynamics; with it, Lagrangian and Hamiltonian formulations of classical fields.
+5. Fluid dynamics.
+
+Within the existing layers (more in [`docs/design/backlog.md`](docs/design/backlog.md)):
 
 - A boundary-fitted mesher in place of the grid mesher.
 - Mayer–Vietoris attached to the CSG operations.

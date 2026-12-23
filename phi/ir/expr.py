@@ -479,6 +479,8 @@ def from_sympy(expr: Any, names: dict[sp.Symbol, str] | None = None) -> Node:
     expr = sp.sympify(expr)
     if expr is sp.pi:
         return PI
+    if expr is sp.E:
+        return Node("exp", (num(1),))
     if expr.is_Rational:
         return num(Fraction(int(expr.p), int(expr.q)))
     if expr.is_Float:

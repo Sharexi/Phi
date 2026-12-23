@@ -36,6 +36,7 @@ import sympy as sp
 
 from phi.core.refusal import refuse
 from phi.core.units import LENGTH
+from phi.mechanics.branches import no_impulse, take_signs
 
 DIGITS = 100
 #: Below this fraction of the terms that cancel, a sum is zero.
@@ -103,7 +104,7 @@ class Generic:
         self.state = (sig.t, *sig.q, *sig.v)
         self.n = len(sig.q)
 
-        self.signs, m = self._take_signs(m)
+        self.signs, m = take_signs(m)
         branch = [b for b, _ in self.signs]
         self.sign_of = sp.lambdify(self.state, [self._plain(s, self.signs) for _, s in self.signs], "mpmath")
         exps = sorted(m.atoms(sp.exp), key=sp.default_sort_key)
@@ -122,28 +123,6 @@ class Generic:
         columns = [[mpmath.mpf(x) for x in inside(*args)] for args in samples]
         table = [[c[i] for c in columns] for i in range(count)]
         self.powers, self.angles = _Relations(table[:len(exps)]), _Relations(table[len(exps):])
-
-    @staticmethod
-    def _take_signs(m: sp.Matrix) -> tuple[list[tuple[sp.Symbol, sp.Expr]], sp.Matrix]:
-        """Replace |s| by b·s and sign(s) by b, innermost first, with one branch b for ±s."""
-        signs: list[tuple[sp.Symbol, sp.Expr]] = []
-        while True:
-            found = [f for f in m.atoms(sp.Abs, sp.sign, sp.Heaviside)
-                     if not f.args[0].has(sp.Abs, sp.sign, sp.Heaviside)]
-            if not found:
-                return signs, m
-            swap = {}
-            for f in sorted(found, key=sp.default_sort_key):
-                s = sp.expand(f.args[0])
-                lead = s.as_ordered_terms()[0].as_coeff_Mul()[0]
-                s1, flip = sp.expand(s / lead), sp.sign(lead)
-                b = next((sym for sym, other in signs if other == s1), None)
-                if b is None:
-                    b = sp.Symbol(f"_B{len(signs)}", real=True)
-                    signs.append((b, s1))
-                value = flip * b
-                swap[f] = {sp.Abs: value * f.args[0], sp.sign: value}.get(f.func, (1 + value) / 2)
-            m = m.xreplace(swap)
 
     @staticmethod
     def _plain(s: sp.Expr, signs: list) -> sp.Expr:
@@ -184,6 +163,32 @@ class Generic:
             # One point in every interval between crossings: thin slabs are not missed.
             points = [*stops, *((x + y) / 2 for x, y in zip(crossings, crossings[1:]))]
             found |= {tuple(c) for c in (at(line, x) for x in points) if all(c)}
+        # Lines rarely meet a small region, so each surface is also approached directly and looked at from both sides.
+        state = list(self.state)
+        for _, s in self.signs:
+            s = self._plain(s, self.signs)
+            slope = [sp.diff(s, x) for x in state[1:1 + self.n]]
+            if all(g == 0 for g in slope):
+                continue
+            f, g = sp.lambdify(state, s, "mpmath"), sp.lambdify(state, [no_impulse(x) for x in slope], "mpmath")
+            for scale in [*sorted(self.lengths)] * 4:
+                here = self._somewhere(scale)
+
+                def whole(q: list, here: list = here) -> list:
+                    return [here[0], *q, *here[1 + self.n:]]
+
+                q = descend(lambda q: f(*whole(q)), lambda q: g(*whole(q)), here[1:1 + self.n])
+                if q is None:
+                    continue
+                normal = g(*whole(q))
+                aside = mpmath.mpf(10) ** -30 * (size(q) or 1) / (size(normal) or 1)
+                for way in (-1, 1):
+                    try:
+                        c = [int(mpmath.sign(mpmath.re(y))) for y in self.sign_of(*whole([a + way * aside * b for a, b in zip(q, normal)]))]
+                    except ZeroDivisionError:
+                        continue
+                    if all(c):
+                        found.add(tuple(c))
         return sorted(found) or [(1,) * len(self.signs)]
 
     def _branch(self) -> tuple[int, ...]:
@@ -199,6 +204,34 @@ class Generic:
 def size(values: Iterable[Any]) -> Any:
     """The largest absolute value (0 for none)."""
     return max((abs(x) for x in values), default=mpmath.mpf(0))
+
+
+def descend(value: Any, slope: Any, start: list[Any], steps: int = 400) -> list[Any] | None:
+    """A zero of a function reached from any start by x → x − s∇s/|∇s|², to working precision; None if there is none.
+
+    A small surface far away is found as easily as a large one nearby.
+    """
+    x = list(start)
+    last = None
+    for _ in range(steps):
+        try:
+            s = value(x)
+            g = slope(x)
+        except (ZeroDivisionError, TypeError):
+            return None
+        square = mpmath.fsum(c * c for c in g)
+        if s == 0:
+            return x
+        if not square:
+            return None
+        move = [s * c / square for c in g]
+        x = [a - b for a, b in zip(x, move)]
+        length = size(move)
+        if length <= mpmath.mpf(10) ** (8 - mpmath.mp.dps) * max(size(x), mpmath.mpf(10) ** -40) or (
+                last is not None and length >= last and length <= mpmath.mpf(10) ** (12 - mpmath.mp.dps) * size(x)):
+            return x
+        last = length
+    return None
 
 
 def is_zero(value: Any, terms: Any) -> bool:
@@ -290,8 +323,15 @@ class ExactMotion:
                 continue
             if len(out) == wanted:
                 return out
-        raise refuse("undetermined", "equation of motion", "it must be defined on enough states to be tested",
+        raise refuse("unsupported", "equation of motion", "it must be defined on enough states to be tested",
                      expected=wanted, found=len(out))
+
+    @cached_property
+    def surfaces(self):
+        """Where the force switches or the potential jumps (`phi.mechanics.surfaces`)."""
+        from phi.mechanics.surfaces import Surfaces
+
+        return Surfaces(self.theory)
 
     @cached_property
     def acceleration(self):

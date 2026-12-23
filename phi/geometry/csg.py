@@ -50,6 +50,27 @@ class _BinaryCSG(Domain):
             f"right:{n}" for n in self.right.boundary_names()
         )
 
+    #: Whether `right` enters with its inside and outside exchanged, and how the two distances combine.
+    _flipped = False
+    _combine = max
+
+    def _near(self, point: np.ndarray, tol: float) -> tuple[bool, bool]:
+        at = np.asarray(point, dtype=float).reshape(1, -1)
+        return abs(float(self.left.sdf(at)[0])) <= tol, abs(float(self.right.sdf(at)[0])) <= tol
+
+    def faces(self, point: np.ndarray, tol: float) -> list[np.ndarray]:
+        left, right = self._near(point, tol)
+        out = self.left.faces(point, tol) if left else []
+        return out + [-n if self._flipped else n for n in (self.right.faces(point, tol) if right else [])]
+
+    def leaving(self, point: np.ndarray, velocity: np.ndarray, tol: float) -> float:
+        left, right = self._near(point, tol)
+        rates = [self.left.leaving(point, velocity, tol)] if left else []
+        if right:
+            rate = self.right.leaving(point, velocity, tol)
+            rates.append(-rate if self._flipped else rate)
+        return type(self)._combine(rates) if rates else -np.inf
+
     def _keep_left(self, pts: np.ndarray) -> np.ndarray:
         """Mask of left-boundary points that survive in the combination."""
         raise NotImplementedError
@@ -121,6 +142,7 @@ class Difference(_BinaryCSG):
     """`left − right`: `left` with `right` carved out."""
 
     _type = "Difference"
+    _flipped = True
 
     def bounds(self) -> tuple[tuple[float, float], ...]:
         return self.left.bounds()
@@ -140,6 +162,7 @@ class Union(_BinaryCSG):
     """`left | right`."""
 
     _type = "Union"
+    _combine = min
 
     def bounds(self) -> tuple[tuple[float, float], ...]:
         return tuple(

@@ -35,6 +35,7 @@ from phi.core.units import LENGTH, Quantity
 from phi.ir import expr as E
 from phi.ir.definitions import INTERACTIONS
 from phi.ir.expr import Node, Type, infer
+from phi.mechanics.branches import per_branch
 from phi.mechanics.exact import DIGITS, Generic, is_zero, size
 from phi.particle.signature import Signature
 
@@ -161,6 +162,25 @@ class Interaction:
         c = NEEDS[self.coupling]
         r = sp.sqrt((qi - qj).dot(qi - qj))
         return slot["kappa"] * ci[c] * cj[c] * green_function(sig.dim, r, slot.get("mu"), slot.get("ref"))
+
+
+#: |Δr|, the distance between two particles.
+DISTANCE = sp.Symbol("r", positive=True)
+
+
+def in_distance(U: sp.Expr, *separations: sp.Matrix) -> sp.Expr | None:
+    """A pair potential as a function of the distance alone, or None if it is not one."""
+    squares = {d.dot(d) for d in separations}
+    U = sp.sympify(U)
+    U = U.replace(lambda x: x.is_Pow and x.base in squares, lambda x: DISTANCE ** (2 * x.exp))
+    U = U.xreplace({s: DISTANCE**2 for s in squares} | {sp.Abs(d[0]): DISTANCE for d in separations if len(d) == 1})
+    return None if U.free_symbols & {x for d in separations for x in d.free_symbols} else U
+
+
+def along_separation(U: sp.Expr, *separations: sp.Matrix) -> sp.Expr | None:
+    """g(r) such that the force is g(|Δr|) Δr, for a potential that depends on the distance alone; else None."""
+    u = in_distance(U, *separations)
+    return None if u is None else per_branch(lambda x: sp.expand_mul(-sp.diff(x, DISTANCE) / DISTANCE), u)
 
 
 def vanishes(expr: sp.Expr | sp.Matrix, sig: Signature, against: sp.Expr | sp.Matrix, samples: int = 4) -> bool:

@@ -126,6 +126,14 @@ class Domain(ABC):
         norms = np.where(norms > 0.0, norms, 1.0)
         return grad / norms
 
+    def faces(self, point: np.ndarray, tol: float) -> list[np.ndarray]:
+        """Outward unit normals of the smooth pieces of boundary that pass within `tol` of a point: several at a corner."""
+        return [self.normal(point.reshape(1, -1))[0]]
+
+    def leaving(self, point: np.ndarray, velocity: np.ndarray, tol: float) -> float:
+        """The rate at which the signed distance grows from a boundary point along a velocity. Exact at corners too."""
+        return max((float(n @ velocity) for n in self.faces(point, tol)), default=-np.inf)
+
     def sample_interior(
         self,
         n: int,

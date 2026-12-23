@@ -125,6 +125,17 @@ class TestInvariantView:
         # ... while the declared views differ: the descriptors are different.
         assert encode(to_document(make(False))).tokens != encode(to_document(make(True))).tokens
 
+    def test_a_parameter_of_the_gauge_does_not_reach_them(self) -> None:
+        def make(change: bool) -> World:
+            w = World(3)
+            w.particle(Q(1.0, "kg"), Q(1.0, "C"))
+            B = UniformMagnetic(Q([0, 0, 1.0], "T"))
+            return w.add(B.gauge_transform(lambda x, t, p: p["k"] * (x - ir.ORIGIN)[0] ** 2 * t, Description(GAUGE, "odd"),
+                                           {"k": Q(0.7, "Wb/(m^2 s)")}) if change else B)
+
+        a, b = (encode(to_document(make(change)), "invariant") for change in (False, True))
+        assert a.tokens == b.tokens
+
     def test_the_flux_tube_pushes_on_nothing_but_its_holonomy_is_there(self) -> None:
         w = World(2, domain=Box2D((-3, 3), (-2, 2)) - Disk((-1.2, 0), 0.5))
         w.particle(Q(1.0, "kg"), Q(1.0, "C"))

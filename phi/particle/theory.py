@@ -16,6 +16,7 @@ import numpy as np
 import sympy as sp
 
 from phi.core.units import ACCELERATION, ENERGY, FORCE, DimensionError, dimension_of
+from phi.mechanics.branches import per_branch, simplify, tidy
 from phi.mechanics.core import Hamiltonian, Lagrangian, PhaseSpace
 from phi.particle.fields import Contribution
 from phi.particle.signature import Signature
@@ -89,7 +90,7 @@ class Theory:
     @property
     def energy_function(self) -> sp.Expr:
         """h = v·p − L."""
-        return sp.simplify(self.sig.v.dot(self.momentum) - self.lagrangian)
+        return tidy(self.sig.v.dot(self.momentum) - self.lagrangian)
 
     # ------------------------------------------------------------------
     # The mechanics core: Lagrangian and Hamiltonian descriptors
@@ -157,10 +158,12 @@ class Theory:
         sig = self.sig
         out: dict[str, sp.Matrix] = {}
         for c in self.contributions:
-            Li = c.lagrangian
-            dLdq = sp.Matrix([sp.diff(Li, s) for s in sig.q])
-            dLdv = sp.Matrix([sp.diff(Li, s) for s in sig.v])
-            out[c.name] = sp.simplify(dLdq - self.time_derivative(dLdv) + c.force)
+            def force(Li: sp.Expr, extra: sp.Matrix) -> sp.Matrix:
+                dLdq = sp.Matrix([sp.diff(Li, s) for s in sig.q])
+                p = sp.Matrix([sp.diff(Li, s) for s in sig.v])  # depends on (t, q) alone
+                return simplify(dLdq - sp.diff(p, sig.t) - p.jacobian(sig.q) * sig.v + extra)
+
+            out[c.name] = per_branch(force, c.lagrangian, sp.Matrix(c.force))
         return out
 
     @property
@@ -192,7 +195,7 @@ class Theory:
     def power(self, field: str | None = None) -> sp.Expr:
         """P = F · v: of one field's force, or of the total force."""
         F = self.force if field is None else self.forces[field]
-        return sp.simplify(F.dot(self.sig.v))
+        return tidy(F.dot(self.sig.v))
 
     def angular_momentum(self, about: object | None = None) -> sp.Matrix:
         """Kinetic angular momentum m (q − c) × v about the point c (default: origin).
@@ -208,12 +211,12 @@ class Theory:
     def canonical_angular_momentum(self, about: object | None = None) -> sp.Matrix:
         """(q − c) × p with p = ∂L/∂v: the Noether charge of rotations. Gauge dependent when A ≠ 0."""
         r = self.sig.q - self._point(about)
-        return sp.simplify(self._cross(r, self.momentum))
+        return tidy(self._cross(r, self.momentum))
 
     def torque(self, about: object | None = None, field: str | None = None) -> sp.Matrix:
         """τ = (q − c) × F: of one field's force, or of the total force."""
         F = self.force if field is None else self.forces[field]
-        return sp.simplify(self._cross(self.sig.q - self._point(about), F))
+        return tidy(self._cross(self.sig.q - self._point(about), F))
 
     # ------------------------------------------------------------------
     # Derived, gauge-invariant observables
@@ -232,7 +235,7 @@ class Theory:
         """E = −∇φ − ∂ₜA."""
         phi, A = self._potentials()
         grad = sp.Matrix([sp.diff(phi, s) for s in self.sig.q])
-        return sp.simplify(-grad - sp.diff(A, self.sig.t))
+        return tidy(-grad - sp.diff(A, self.sig.t))
 
     @property
     def magnetic_field(self) -> sp.Matrix:
@@ -240,7 +243,7 @@ class Theory:
         _, A = self._potentials()
         q = self.sig.q
         if self.sig.dim == 3:
-            return sp.simplify(
+            return tidy(
                 sp.Matrix(
                     [
                         sp.diff(A[2], q[1]) - sp.diff(A[1], q[2]),
@@ -250,7 +253,7 @@ class Theory:
                 )
             )
         if self.sig.dim == 2:
-            return sp.Matrix([sp.simplify(sp.diff(A[1], q[0]) - sp.diff(A[0], q[1]))])
+            return sp.Matrix([tidy(sp.diff(A[1], q[0]) - sp.diff(A[0], q[1]))])
         return sp.zeros(0, 1)
 
     # ------------------------------------------------------------------

@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 import sympy as sp
 
+from phi.core.refusal import refuse
 from phi.core.units import Dimension
 from phi.ir import expr as E
 from phi.tokens.decorations import Decoration
@@ -145,6 +146,9 @@ def _header(w: _Writer, doc: dict[str, Any], view: str) -> None:
     sig = dec["signature"]
     w.emit("SIGNATURE", f"DIM_{sig['dim']}", "FRAME", "DOMAIN")
     _geometry(w, sig["domain"])
+    if "c" in sig:  # flat spacetime: its metric is fixed by the dimension and c
+        w.emit("SYM_c")
+        w.ref("param", sig["c"]["value"], sig["c"]["dimension"])
 
 
 def _declared_particles(w: _Writer, doc: dict[str, Any]) -> None:
@@ -181,6 +185,8 @@ def encode(doc: dict[str, Any], view: str = "declared") -> TokenStream:
 
 
 def _encode_declared(doc: dict[str, Any]) -> TokenStream:
+    if f"CONSTRUCTION_{doc['construction']}" not in VOCAB:
+        raise refuse("unsupported", "tokens", "this construction has no words in the vocabulary yet", found=doc["construction"])
     w = _Writer()
     _header(w, doc, "declared")
     _declared_particles(w, doc)
@@ -286,18 +292,35 @@ def _conserved_token(name: str) -> str:
     return "CONS_other"
 
 
+def _law_params(w: _Writer, contribution: Any, f: dict[str, Any], local: dict[str, Any], law: Any) -> dict[str, Any]:
+    """Open a field and list the parameters its law contains, numbered in order. Returns their token names.
+
+    A parameter that is absent from the law, such as one of a gauge function, is not physics and is left out.
+    """
+    present = {str(s) for s in sp.sympify(law).free_symbols}
+    w.emit("FIELD", f"COUPLING_{f['coupling']}", "PARAMS")
+    names: dict[str, Any] = {}
+    k = 0
+    for i, pname in enumerate(contribution.params or {}):
+        mine = {s: tok for s, tok in local.items() if (tok[0] if isinstance(tok, tuple) else tok) == f"PARAM_{i}"}
+        if not present & set(mine):
+            continue
+        w.emit(f"PARAM_{k}")
+        w.dimension(_quantity_dim(f["params"][pname]))
+        w.ref("param", f["params"][pname]["value"], f["params"][pname]["dimension"])
+        names |= {s: (f"PARAM_{k}", tok[1]) if isinstance(tok, tuple) else f"PARAM_{k}" for s, tok in mine.items()}
+        k += 1
+    return names
+
+
 def _laws(w: _Writer, th: Any, fields: list[dict[str, Any]]) -> dict[str, Any]:
     """Force laws per field, in the names of a generic particle. Returns the coordinate names."""
     base, per_field = _sympy_names(th)
     w.emit("LAW", "CHART_cartesian")
-    for j, ((name, F), f, local) in enumerate(zip(th.forces.items(), fields, per_field)):
-        w.emit("FIELD", f"COUPLING_{f['coupling']}", "PARAMS")
-        for i, pname in enumerate((th.contributions[j].params or {}).keys()):
-            w.emit(f"PARAM_{i}")
-            w.dimension(_quantity_dim(f["params"][pname]))
-            w.ref("param", f["params"][pname]["value"], f["params"][pname]["dimension"])
+    for j, (F, f, local) in enumerate(zip(th.forces.values(), fields, per_field)):
+        names = _law_params(w, th.contributions[j], f, local, F)
         w.emit("FORCE")
-        w.expr(E.from_sympy(F), {**base, **local})
+        w.expr(E.from_sympy(F), {**base, **names})
         w.emit("END_FIELD")
     return base
 
@@ -314,12 +337,16 @@ def _conserved(w: _Writer, report: Any, base: dict[str, Any]) -> None:
     w.emit("CONSERVED")
     for c in report.conserved:
         w.emit(_conserved_token(c.name))
-        w.expr(E.from_sympy(c.expression), base)
+        w.expr(E.from_sympy(sp.expand(c.expression)), base)  # expanded: equal charges are spelled alike
 
 
 def _encode_invariant(doc: dict[str, Any]) -> TokenStream:
     if doc["construction"] == "particle_system":
         return _encode_invariant_system(doc)
+    if doc["construction"] == "relativistic_particle":
+        return _encode_invariant_spacetime(doc)
+    if doc["construction"] != "point_particle":
+        raise refuse("unsupported", "tokens", "this construction has no words in the vocabulary yet", found=doc["construction"])
     from phi.ir.document import from_document
     from phi.particle.gauge import gauge_invariant_content
     from phi.particle.symmetry import symmetries
@@ -343,6 +370,56 @@ def _encode_invariant(doc: dict[str, Any]) -> TokenStream:
     return TokenStream(w.tokens, w.decorations, "invariant")
 
 
+def _encode_invariant_spacetime(doc: dict[str, Any]) -> TokenStream:
+    """A charge in spacetime. The potential never appears: the law is F = dA, one 2-form for each field.
+
+    FORCE is followed by the components F_μν with μ < ν in the order 01, 02, …,
+    12, …, as one OP_vec. Conserved quantities are written in the time of the
+    frame, with the velocity v, so that they can be compared with the Newtonian
+    ones; generators are listed as (τ, ω, u, c), in the same order as there.
+    """
+    from phi.relativity.document import from_document
+    from phi.relativity.symmetry import relativistic_symmetries
+
+    th = from_document(doc).theory()
+    w = _Writer()
+    _header(w, doc, "invariant")
+    _particle(w, doc["declared"]["particle"])
+    base, per_field = _sympy_names(th)
+    base[str(th.c)] = "SYM_c"
+    everything = dict(base)
+    n = th.sig.dim + 1
+    first = 0
+    w.emit("LAW", "CHART_cartesian")
+    for k, (f, local) in enumerate(zip(doc["declared"]["fields"], per_field)):
+        F = th.field_of(k)
+        parts = [F[i, j] for i in range(n) for j in range(i + 1, n)]
+        names = _law_params(w, th.contributions[k], f, local, F)
+        w.emit("FORCE", "OP_vec", f"ARITY_{len(parts)}")
+        for x in parts:
+            w.expr(E.from_sympy(x), {**base, **names})
+        w.emit("END_FIELD")
+        # In the charges parameters of all fields meet, so they are numbered through.
+        numbers = {s: int((tok[0] if isinstance(tok, tuple) else tok)[6:]) for s, tok in names.items()}
+        everything |= {s: (f"PARAM_{first + numbers[s]}", tok[1]) if isinstance(tok, tuple) else f"PARAM_{first + numbers[s]}"
+                       for s, tok in names.items()}
+        first += len(set(numbers.values()))
+    report = relativistic_symmetries(th)
+    w.emit("SYMMETRIES")
+    for g in report.generators:
+        w.emit(_generator_token(g.describe()))
+        w.ref("generator", g.vector)
+    v = th.sig.v
+    gamma = 1 / sp.sqrt(1 - v.dot(v) / th.c**2)
+    in_frame = {th.U[0]: gamma * th.c, **{u: gamma * x for u, x in zip(th.U[1:, :], v)}}
+    w.emit("CONSERVED")
+    for q in report.conserved:
+        w.emit("CONS_centre_of_mass" if q.name.startswith("centre of energy") else _conserved_token(q.name))
+        w.expr(E.from_sympy(sp.expand(q.expression).subs(in_frame, simultaneous=True)), everything)
+    w.emit("EOS")
+    return TokenStream(w.tokens, w.decorations, "invariant")
+
+
 def _encode_invariant_system(doc: dict[str, Any]) -> TokenStream:
     """Species as sets, not labels: nothing here changes when identical particles are renumbered.
 
@@ -352,8 +429,8 @@ def _encode_invariant_system(doc: dict[str, Any]) -> TokenStream:
     densities over the members. With interactions a member alone conserves
     nothing in general, so the densities are left out. Instead comes the
     interaction graph in its normal form (`phi.system.graph`): the total force
-    of every kind of bond, on the first of a generic pair (the third law gives
-    the other), and, unless every two particles interact as their kinds
+    of every kind of bond on the first of a generic pair, as a law of the vector
+    Δr from the second to it (`phi.system.bond`), and, unless every two particles interact as their kinds
     dictate, the graph itself. The conserved quantities of the whole system
     are listed by kind.
     The system's own symmetry algebra follows, computed on the whole
@@ -393,9 +470,16 @@ def _encode_invariant_system(doc: dict[str, Any]) -> TokenStream:
     for bond in graph.bonds:
         w.emit("PAIR_LAW")
         w.ref("count", bond.kinds)
-        w.emit("CHART_cartesian", "FORCE")
-        names = {x: f"COORD_{k}" for k, x in enumerate("xyz")} | {x: f"OTHER_{k}" for k, x in enumerate("XYZ")}
-        w.expr(E.from_sympy(bond.force), names)
+        if not bond.law.canonical:
+            w.emit("NOT_CANONICAL")  # another spelling may stand for the same law
+        for piece in bond.law.pieces:
+            if piece.start != 0:
+                w.emit("PIECE")
+                w.expr(E.from_sympy(piece.start), {})
+                w.emit("JUMP")
+                w.expr(E.from_sympy(piece.jump), {})
+            w.emit("FORCE")
+            w.expr(piece.force, {"dr": "SYM_dr", "x": "SYM_x", "y": "SYM_y"})
         w.emit("END_PAIR_LAW")
     if not graph.uniform:
         _graph(w, graph)
@@ -540,6 +624,10 @@ def decode(stream: TokenStream) -> dict[str, Any]:
     r.next("FRAME")
     r.next("DOMAIN")
     domain = _geometry_from(r)
+    light = None
+    if r.peek() == "SYM_c":
+        r.next()
+        light = _quantity(r.ref(), True)
 
     def particle() -> dict[str, Any]:
         r.next("PARTICLE")
@@ -653,6 +741,8 @@ def decode(stream: TokenStream) -> dict[str, Any]:
 
     declared: dict[str, Any] = {"signature": {"dim": dim, "frame": {"kind": "frame", "name": "inertial"},
                                               "domain": domain}}
+    if light is not None:
+        declared["signature"]["c"] = light
     if particles is None:
         declared["particle"] = single
     else:

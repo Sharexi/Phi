@@ -41,6 +41,10 @@ class Interval(Domain):
         half = 0.5 * (self.b - self.a)
         return np.abs(x - mid) - half
 
+    def faces(self, point: np.ndarray, tol: float) -> list[np.ndarray]:
+        x = float(point[0])
+        return [np.array([out]) for wall, out in ((self.a, -1.0), (self.b, 1.0)) if abs(x - wall) <= tol]
+
     def boundary_names(self) -> tuple[str, ...]:
         return ("left", "right")
 
@@ -103,6 +107,13 @@ class Box2D(Domain):
         outside = np.linalg.norm(np.maximum(q, 0.0), axis=1)
         inside = np.minimum(np.maximum(q[:, 0], q[:, 1]), 0.0)
         return outside + inside
+
+    def faces(self, point: np.ndarray, tol: float) -> list[np.ndarray]:
+        x, y = (float(c) for c in point)
+        beside, above = self.y_min - tol <= y <= self.y_max + tol, self.x_min - tol <= x <= self.x_max + tol
+        found = [(abs(x - self.x_min) <= tol and beside, (-1.0, 0.0)), (abs(x - self.x_max) <= tol and beside, (1.0, 0.0)),
+                 (abs(y - self.y_min) <= tol and above, (0.0, -1.0)), (abs(y - self.y_max) <= tol and above, (0.0, 1.0))]
+        return [np.array(n) for near, n in found if near]
 
     def boundary_names(self) -> tuple[str, ...]:
         return ("left", "right", "bottom", "top")
@@ -183,6 +194,11 @@ class Disk(Domain):
     def sdf(self, points: Any) -> np.ndarray:
         pts = ensure_points(points, dim=2)
         return np.linalg.norm(pts - self.center, axis=1) - self.radius
+
+    def faces(self, point: np.ndarray, tol: float) -> list[np.ndarray]:
+        r = np.asarray(point, dtype=float) - self.center
+        size = float(np.linalg.norm(r))
+        return [r / size] if size > 0 and abs(size - self.radius) <= tol else []
 
     def boundary_names(self) -> tuple[str, ...]:
         return ("circle",)

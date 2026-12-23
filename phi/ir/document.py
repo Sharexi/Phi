@@ -255,12 +255,20 @@ def from_document(doc: dict[str, Any]) -> Any:
 def verify(doc: dict[str, Any]) -> dict[str, bool]:
     """Rebuild the world, re-derive everything, and compare every derived block by content.
 
-    Works for single particles and particle systems. Returns one verdict per
-    block (`phi.ir.checks`): missing, unknown or malformed blocks are False.
+    Works for single particles, particle systems, rigid bodies and particles in
+    spacetime. Returns one verdict per block (`phi.ir.checks`): missing, unknown or malformed blocks are False.
     """
     if "derived" not in doc:
         raise ValueError("The document has no derived blocks to verify.")
     old = doc["derived"]
+    if doc.get("construction") == "rigid_body":
+        from phi.body import document as body_document
+
+        return body_document.verify(doc)
+    if doc.get("construction") == "relativistic_particle":
+        from phi.relativity import document as relativistic_document
+
+        return relativistic_document.verify(doc)
     if doc.get("construction") == "particle_system":
         from phi.system import document as system_document
 

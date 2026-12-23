@@ -34,6 +34,7 @@ from functools import cached_property
 import sympy as sp
 
 from phi.core.description import Description, DescriptionKind
+from phi.core.refusal import refuse
 from phi.core.units import (
     ENERGY,
     LENGTH,
@@ -120,6 +121,10 @@ class Field:
         object.__setattr__(self, "fields", dict(self.fields))
         object.__setattr__(self, "points", frozenset(self.points))
         object.__setattr__(self, "positive", frozenset(self.positive))
+        reserved = sorted(set(self.params) & set(E.BASE_TYPES))
+        if reserved:
+            raise refuse("malformed", self.name, "a parameter cannot have the name of a symbol of the language", found=reserved,
+                         remedy="rename it")
         slots = FIELD_SLOTS[self.coupling]
         unknown = set(self.fields) - set(slots)
         if unknown:
@@ -274,6 +279,21 @@ def ExternalPotential(
                  frozenset(points))
 
 
+def GravitationalPotential(
+    Phi_g: Builder,
+    params: Mapping[str, Quantity] | None = None,
+    name: str = "gravitational potential",
+    points: Iterable[str] = (),
+) -> Field:
+    """A gravitational field given by its potential Φ_g(X, T), an energy per mass: L = −m Φ_g(q).
+
+    `Phi_g` receives (field point, time, parameters) as IR nodes and returns a scalar node.
+    """
+    params = dict(params or {})
+    return Field(name, "inline", "gravitational", params, {"Phi_g": Phi_g(X, T, {n: E.param(n) for n in params})},
+                 frozenset(points))
+
+
 def ElectromagneticPotential(
     phi: Builder | None,
     A: Builder | None,
@@ -313,6 +333,7 @@ __all__ = [
     "ExternalPotential",
     "Field",
     "FluxTube",
+    "GravitationalPotential",
     "HarmonicTrap",
     "Medium",
     "NewtonianGravity",

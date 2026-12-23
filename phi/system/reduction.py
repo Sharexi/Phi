@@ -73,6 +73,7 @@ def closure(theory: SystemTheory, C: sp.Matrix | np.ndarray, seed: int = 0) -> C
     with mpmath.workdps(DIGITS):
         rows = [[_number(x) for x in exact.row(i)] for i in range(exact.shape[0])]
         kernel = [[_number(x) for x in k] for k in forgotten]
+        norm = size(x for c in rows for x in c)
         closed = True
         for _, D in motion.samples(at_least=4):
             for part in (0, n):
@@ -80,6 +81,15 @@ def closure(theory: SystemTheory, C: sp.Matrix | np.ndarray, seed: int = 0) -> C
                     for k in kernel:
                         terms = [c[i] * D[i][part + j] * k[j] for i in range(n) if c[i] for j in range(n) if k[j]]
                         closed &= is_zero(mpmath.fsum(terms), size(terms))
+        inverse = sp.Matrix(theory.sig.substitute(theory.kinetic_metric)).inv()
+        for _, _, _, x in motion.surfaces.data:
+            # Across a surface the impulse is along g⁻¹∂s. Either y does not feel it, or s and ΔU are functions of y.
+            normal = x["s_q"]
+            push = [mpmath.fsum(_number(inverse[i, j]) * normal[j] for j in range(n) if inverse[i, j] != 0) for i in range(n)]
+            felt = any(abs(mpmath.fsum(c[i] * push[i] for i in range(n))) > mpmath.mpf(10) ** -50 * size(push) * norm for c in rows)
+            known = all(abs(mpmath.fsum(g[j] * k[j] for j in range(n))) <= mpmath.mpf(10) ** -50 * size(g)
+                        for g in (normal, x["jump_q"]) for k in kernel)
+            closed &= known or not felt
         if closed:
             return Closure(True, 0.0)
         worst, times = 0.0, []

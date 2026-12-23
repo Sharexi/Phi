@@ -33,7 +33,9 @@ import mpmath
 import numpy as np
 import sympy as sp
 
+from phi.mechanics.branches import put_back, simplify, take_signs
 from phi.mechanics.exact import DIGITS, ExactMotion, Generic, is_zero, null_space, rational, size
+from phi.mechanics.surfaces import Surfaces, preserved
 from phi.particle.theory import Theory
 
 _TOL = 1e-9
@@ -276,6 +278,29 @@ def _condition_rows(D: list[list], gal: _Galilei, state: tuple) -> list[list]:
     return rows
 
 
+def _surface_rows(surfaces: Surfaces, gal: _Galilei) -> list[list]:
+    """Conditions for a generator to carry every surface, and the jump across it, onto itself.
+
+    At points of s = 0: τ ∂ₜs + ∂s/∂q·δq = 0, and the same for ΔU. The force on
+    either side is dealt with by the ordinary conditions.
+    """
+    d, rows = gal.dim, []
+    turns = [gal.turn(k) for k in range(_rotation_count(d))]
+    for _, t, q, x in surfaces.data:
+        for rate, slope in (("s_t", "s_q"), ("jump_t", "jump_q")):
+            g, n = x[slope], len(q)
+
+            def total(terms: list) -> object:
+                out = mpmath.fsum(terms)
+                return mpmath.mpf(0) if abs(out) <= mpmath.mpf(10) ** -50 * size(terms) else out
+
+            shift = [total([g[j] for j in range(k, n, d)]) for k in range(d)]
+            rotation = [total([g[j] * R[j % d][m] * q[j - j % d + m] for j in range(n) for m in range(d) if R[j % d][m]])
+                        for R in turns]
+            rows.append([x[rate], *rotation, *(t * c for c in shift), *shift])
+    return rows
+
+
 def _symmetry_generators(theory: Theory, gal: _Galilei, motion: ExactMotion, rng: np.random.Generator) -> list[Generator]:
     columns = len(gal.params)
     n = theory.sig.q.shape[0]
@@ -283,6 +308,7 @@ def _symmetry_generators(theory: Theory, gal: _Galilei, motion: ExactMotion, rng
     # Twice as many states as needed to fix the generators: the surplus tests them.
     for state, D in motion.samples(at_least=2 * (columns // n + 2)):
         rows += _condition_rows(D, gal, state)
+    rows += _surface_rows(motion.surfaces, gal)
     basis = sp.Matrix([[rational(x) for x in b] for b in null_space(rows, columns)])
     domain = theory.sig.domain
     if domain is not None and basis.shape[0]:
@@ -309,6 +335,8 @@ def _discrete(motion: ExactMotion) -> tuple[bool, bool]:
         scale = size(x for row in rows for x in row)
         parity &= all(is_zero(here + mirrored, scale) for here, mirrored, _ in rows)
         time_rev &= all(is_zero(here - reversed_, scale) for here, _, reversed_ in rows)
+    parity = parity and preserved(motion.surfaces, lambda t, q: (t, [-x for x in q]))
+    time_rev = time_rev and preserved(motion.surfaces, lambda t, q: (-t, list(q)))
     return parity, time_rev
 
 
@@ -320,19 +348,19 @@ def _total_derivative_potential(theory: Theory, dL: sp.Expr) -> sp.Expr | None:
     if dL == 0:
         return sp.Integer(0)
     g = sp.Matrix([sp.diff(dL, s) for s in v])
-    if any(sp.simplify(e) != 0 for e in g.jacobian(v)):
+    if any(simplify(e) != 0 for e in g.jacobian(v)):
         return None  # not linear in the velocities
-    h = sp.simplify(dL - g.dot(v))
+    h = simplify(dL - g.dot(v))
     if any(e.has(*v) for e in g) or h.has(*v):
         return None
     s = sp.Symbol("s_line")
     integrand = g.subs({qi: s * qi for qi in q}, simultaneous=True).dot(q)
     F = sp.integrate(integrand, (s, 0, 1))
-    rest = sp.simplify(h - sp.diff(F, t))
+    rest = simplify(h - sp.diff(F, t))
     if rest.has(*q):
         return None
     F = F + sp.integrate(rest, t)
-    return sp.simplify(F)
+    return simplify(F)
 
 
 def _verify_conserved(theory: Theory, C: sp.Expr, motion: ExactMotion) -> bool:
@@ -364,7 +392,13 @@ def _conserved(theory: Theory, gal: _Galilei, gens: list[Generator],
                motion: ExactMotion) -> tuple[list[ConservedQuantity], list[Generator]]:
     sig = theory.sig
     q, v, t = sig.q, sig.v, sig.t
-    L = sig.substitute(theory.lagrangian)
+    # A bond that depends on |Δr| alone varies by g Δr·δ(Δr). With g left as a symbol, whether that
+    # vanishes is a matter of polynomials, where differentiating powers of |Δr| would be slow.
+    bonds = getattr(theory, "central_bonds", [])
+    bound = sig.substitute(sum((U for _, _, U in bonds), sp.Integer(0)))
+    loose = theory.lagrangian + sum((U for _, _, U in bonds), sp.Integer(0))
+    signs, only = take_signs(sp.Matrix([sig.substitute(loose)]))
+    L = only[0]  # signs held constant while differentiating
     p = sp.Matrix([sp.diff(L, s) for s in v])
     h = sp.expand(v.dot(p) - L)
     found, missing = [], []
@@ -375,15 +409,19 @@ def _conserved(theory: Theory, gal: _Galilei, gens: list[Generator],
         dq = gal.dq(q, t).subs(sub)
         dv = gal.dv(v).subs(sub)
         dL = tau * sp.diff(L, t) + sp.Matrix([sp.diff(L, s) for s in q]).dot(dq) + p.dot(dv)
+        for k, (i, j, _) in enumerate(bonds):
+            d = gal.dim
+            apart, shift = (x[i * d:(i + 1) * d, :] - x[j * d:(j + 1) * d, :] for x in (q, dq))
+            dL += sp.Symbol(f"_g{k}") * sp.expand(apart.dot(shift))
         F = _total_derivative_potential(theory, dL)
         if F is None:
             missing.append(gen)
             continue
-        C = sp.simplify(p.dot(dq) - tau * h - F)
+        C = put_back(simplify(p.dot(dq) - tau * h - F), signs) - tau * bound
         name = _charge_name(gen)
         if name == "energy" or name.startswith("centre-of-mass"):
             C = -C  # conventional signs: h = v·p − L and K = m q − t p
-        if C.is_constant() or not _verify_conserved(theory, C, motion):
+        if not C.free_symbols or not _verify_conserved(theory, C, motion):
             missing.append(gen)
             continue
         found.append(ConservedQuantity(name, C, gen))
@@ -415,7 +453,8 @@ def _poisson_checks(theory: Theory, gal: _Galilei, conserved: list[ConservedQuan
         if abs(g.tau) > _TOL and (np.linalg.norm(g.vector[1:]) > _TOL):
             out.append(None)  # combined time shift and spatial motion: not checked
             continue
-        flow = grad(lag.to_phase_space(c.expression), space.p)
+        on_momenta = sp.sympify(c.expression).subs(dict(zip(space.v, v_of_p)), simultaneous=True)
+        flow = grad(on_momenta, space.p)
         if abs(g.tau) > _TOL:
             target = v_of_p
         else:

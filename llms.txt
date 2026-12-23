@@ -14,6 +14,7 @@ Phi is built for AI and physics together: physics-aware representations for mode
 - [The language: IR, categorical foundation, tokenization](docs/design/language.md)
 - [The point particle construction](docs/design/point_particle.md)
 - [Particle systems, in stages](docs/design/particle_systems.md)
+- [Special relativity](docs/design/relativity.md)
 - [Geometry and topology](docs/design/geometry_topology.md)
 
 ## Code
@@ -21,6 +22,8 @@ Phi is built for AI and physics together: physics-aware representations for mode
 - [phi/particle](phi/particle): world, fields and kernel couplings, library of definitions, derived theory, symmetries, holonomies
 - [phi/mechanics](phi/mechanics): phase space, Lagrangian and Hamiltonian descriptors, Poisson brackets
 - [phi/system](phi/system): many particles in external fields and in interaction; derived third law, two-body reduction, closure; permutation-invariant tokens
+- [phi/body](phi/body): rigid bodies as distributions of mass; identity, symmetry, dynamics on rotations
+- [phi/relativity](phi/relativity): spacetime, particles as coadjoint orbits, charges in fields, the Newtonian limit
 - [phi/ir](phi/ir): typed expression language, definitions as data, IR documents with provenance
 - [phi/tokens](phi/tokens): closed kernel vocabulary; declared (lossless) and invariant (gauge-blind) views
 - [phi/topology](phi/topology): simplicial complexes, homology, Whitney forms, harmonic forms

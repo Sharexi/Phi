@@ -38,8 +38,7 @@ def _build() -> list[str]:
     toks += [f"COUPLING_{c}" for c in COUPLINGS + INTERACTIONS]
     toks += [f"SLOT_{s}" for c in COUPLINGS for s in FIELD_SLOTS[c]]
     toks += [f"SLOT_{s}" for s in ("kappa", "mu", "ref")]  # of a static field equation
-    toks += ["INTERACTIONS", "PAIR_LAW", "END_PAIR_LAW", "SYM_y", "EDGES", "GRAPH", "EDGE", "ROLES", "END_GRAPH"]
-    toks += [f"OTHER_{k}" for k in range(3)]  # coordinates of the other particle of a pair
+    toks += ["INTERACTIONS", "PAIR_LAW", "END_PAIR_LAW", "SYM_y", "SYM_dr", "PIECE", "JUMP", "NOT_CANONICAL", "EDGES", "GRAPH", "EDGE", "ROLES", "END_GRAPH"]
     toks += [f"GAUGE_{i}" for i in range(MAX_GAUGES)]
     toks += ["DEPENDS_origin", "DEPENDS_chart", "DEPENDS_gauge"]
     toks += ["KIND_scalar", "KIND_vector", "KIND_point", "POSITIVE", "DIMENSION", "END_DIM"]
@@ -56,6 +55,8 @@ def _build() -> list[str]:
     toks += [f"PARAM_{i}" for i in range(MAX_PARAMS)]
     toks += [f"DEF_{i}" for i in range(MAX_DEFS)]
     toks += [f"REF_{i}" for i in range(MAX_REFS)]
+    # Added in 0.1.3, at the end so that earlier ids stay: the construction in spacetime, and the speed of light.
+    toks += ["CONSTRUCTION_relativistic_particle", "SYM_c"]
     return toks
 
 

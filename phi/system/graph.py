@@ -21,7 +21,6 @@ are shared by all particles.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
@@ -32,6 +31,7 @@ import sympy as sp
 
 from phi.core.refusal import refuse
 from phi.ir import expr as E
+from phi.system.bond import DR, Law, Piece, central_law, directed_law
 
 if TYPE_CHECKING:
     from phi.system.system import System
@@ -42,13 +42,10 @@ MAX_ORDERINGS = 20_000
 
 @dataclass(frozen=True, eq=False)
 class Bond:
-    """One edge colour: the kinds it joins (a ≤ b) and the force on the first from the second, with values inserted.
-
-    `force` is written in x, y, z and X, Y, Z, the positions of the two.
-    """
+    """One edge colour: the kinds it joins (a ≤ b) and the law of the force on the first, in the vector Δr."""
 
     kinds: tuple[int, int]
-    force: sp.Matrix
+    law: Law
 
 
 @dataclass(frozen=True, eq=False)
@@ -197,9 +194,7 @@ def interaction_graph(system: System) -> InteractionGraph:
             if on:
                 alike.setdefault((*sorted((kind[i], kind[j])), on), []).append((i, j))
 
-    found: list[tuple[tuple[int, int], sp.Matrix, Any, list[tuple[int, int]]]] = []
-    names = "xyz"[: system.dim]
-    first, second = (sp.symbols(" ".join(n), real=True, seq=True) for n in (names, names.upper()))
+    found: list[tuple[tuple[int, int], Law, sp.Matrix, Any, list[tuple[int, int]]]] = []
     for (a, b, on), pairs in alike.items():
         two = System(system.dim, frame=system.frame)
         for k in (a, b):
@@ -207,26 +202,53 @@ def interaction_graph(system: System) -> InteractionGraph:
         for k in on:
             two.add(system.interactions[k].between_all())
         th = two.theory()
-        force = sp.Matrix(th.sig.substitute(th.pair_force(0, 1)))
-        if vanishes(force, th.sig, sp.Matrix.vstack(*(th.pair_force(0, 1, t.name) for t in th.interactions))):
+        law, force = _law(th)
+        if law.nothing:
             continue  # nothing acts between these two after all
-        for kinds_, other, sig, same in found:
-            if kinds_ == (a, b) and vanishes(force - other, sig, sp.Matrix.vstack(force, other)):
+        for kinds_, other, there, sig, same in found:
+            if kinds_ != (a, b):
+                continue
+            equal = law.key == other.key
+            if not equal and not (law.canonical and other.canonical):
+                jumps = [[(p.start, p.jump) for p in x.pieces if p.jump != 0] for x in (law, other)]
+                equal = jumps[0] == jumps[1] and vanishes(force - there, sig, sp.Matrix.vstack(force, there))
+            if equal:
                 same += pairs
                 break
         else:
-            found.append(((a, b), force, th.sig, list(pairs)))
+            found.append(((a, b), law, force, th.sig, list(pairs)))
 
-    bonds = []
-    for k, force, sig, pairs in found:
-        tidy = sp.simplify(force.subs(dict(zip(sig.q, [*first, *second])), simultaneous=True))
-        bonds.append((k, json.dumps(E.to_data(E.from_sympy(tidy)), sort_keys=True), tidy, pairs))
-    bonds.sort(key=lambda x: x[:2])
+    bonds = sorted(((k, law, pairs) for k, law, _, _, pairs in found), key=lambda x: (x[0], x[1].key))
     edge = np.zeros((N, N), dtype=int)
-    for c, (_, _, _, pairs) in enumerate(bonds, 1):
+    for c, (_, _, pairs) in enumerate(bonds, 1):
         for i, j in pairs:
             edge[i, j] = edge[j, i] = c
-    return InteractionGraph(kind, tuple(Bond(k, tidy) for k, _, tidy, _ in bonds), tuple(map(tuple, edge.tolist())))
+    return InteractionGraph(kind, tuple(Bond(k, law) for k, law, _ in bonds), tuple(map(tuple, edge.tolist())))
+
+
+def _law(two: Any) -> tuple[Law, sp.Matrix]:
+    """The total law between the two particles of a pair, and the force on the first as components."""
+    from phi.mechanics.surfaces import Surfaces
+    from phi.system.interactions import in_distance, vanishes
+
+    sig = two.sig
+    first, second = sig.position(0), sig.position(1)
+    force = sp.Matrix(sig.substitute(two.pair_force(0, 1)))
+    whole = [in_distance(term.potentials[0, 1], first - second, second - first) for term in two.interactions]
+    if None not in whole:
+        return central_law(sig.substitute(sum(whole, sp.Integer(0)))), force
+    if any(x.jump != 0 for x in Surfaces(two).items):
+        raise refuse("unsupported", "bond", "a jump of the potential must depend on |Δr| alone to be written as a law of the bond")
+    parts = sp.Matrix.vstack(*(two.pair_force(0, 1, t.name) for t in two.interactions))
+    if vanishes(force, sig, parts):
+        return Law((Piece(sp.Integer(0), sp.Integer(0), E.num(0)),), True), force
+    apart = sp.symbols(f"d_:{sig.dim}", real=True)
+    moved = force.subs({x: y + d for x, y, d in zip(first, second, apart)}, simultaneous=True).applyfunc(sp.expand)
+    if not moved.free_symbols & set(second):
+        return directed_law(moved, {d: DR for d in apart}), force
+    # It depends on where the pair is, not only on Δr: the positions have to be named.
+    places = {x: E.X - E.ORIGIN for x in first} | {x: E.Y - E.ORIGIN for x in second}
+    return directed_law(force, places), force
 
 
 def pairs_of(edges: Sequence[tuple[int, int]]) -> frozenset[tuple[int, int]]:

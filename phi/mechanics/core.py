@@ -30,6 +30,8 @@ from functools import cached_property
 
 import sympy as sp
 
+from phi.mechanics.branches import per_branch, simplify, tidy
+
 
 @dataclass(frozen=True, eq=False)
 class PhaseSpace:
@@ -83,23 +85,26 @@ class Lagrangian:
     @cached_property
     def metric(self) -> sp.Matrix:
         """The kinetic metric g = ∂²L/∂v∂v."""
-        return sp.simplify(self.momentum.jacobian(self.space.v))
+        return tidy(self.momentum.jacobian(self.space.v))
 
     @cached_property
     def energy(self) -> sp.Expr:
         """The energy function h = v·∂L/∂v − L on TQ."""
-        return sp.simplify(self.space.v.dot(self.momentum) - self.L)
+        return tidy(self.space.v.dot(self.momentum) - self.L)
 
     @cached_property
     def acceleration(self) -> sp.Matrix:
         """q̈ from d/dt(∂L/∂v) − ∂L/∂q = Q."""
         s = self.space
-        p = self.momentum
         g = self.metric
         if g.det() == 0:
             raise ValueError("The Lagrangian is degenerate: its kinetic metric is singular.")
-        rhs = self.force + grad(self.L, s.q) - p.jacobian(s.q) * s.v - sp.diff(p, s.t)
-        return sp.simplify(g.LUsolve(rhs))
+
+        def solve(L: sp.Expr, force: sp.Matrix) -> sp.Matrix:
+            p = grad(L, s.v)
+            return simplify(g.LUsolve(force + grad(L, s.q) - p.jacobian(s.q) * s.v - sp.diff(p, s.t)))
+
+        return per_branch(solve, self.L, self.force)
 
     def time_derivative(self, f: sp.Expr) -> sp.Expr:
         """d/dt along the motion on TQ."""
@@ -113,13 +118,13 @@ class Lagrangian:
         sol = sp.solve(list(self.momentum - s.p), list(s.v), dict=True)
         if len(sol) != 1:
             raise ValueError("The Legendre map is not invertible for this Lagrangian.")
-        v_of_p = sp.Matrix([sp.simplify(sol[0][vi]) for vi in s.v])
+        v_of_p = sp.Matrix([tidy(sol[0][vi]) for vi in s.v])
         return self.momentum, v_of_p
 
     def to_phase_space(self, f: sp.Expr) -> sp.Expr:
         """Express a function on TQ as a function on T*Q (substitute v = v(p))."""
         _, v_of_p = self.legendre
-        return sp.simplify(sp.sympify(f).subs(dict(zip(self.space.v, v_of_p)), simultaneous=True))
+        return tidy(sp.sympify(f).subs(dict(zip(self.space.v, v_of_p)), simultaneous=True))
 
     def hamiltonian(self) -> Hamiltonian:
         """The Hamiltonian descriptor obtained by the Legendre transform. The generalized force is carried along."""

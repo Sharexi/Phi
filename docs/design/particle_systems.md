@@ -64,6 +64,15 @@ Classical mechanics is formulated on a configuration manifold from stage 1, not 
 - **Gauge on phase space.** Canonical momentum p and kinetic momentum p − eA have different types; minimal coupling is a shift on T*Q, and a gauge transformation is a canonical transformation.
 - **Dissipation stays explicit.** Linear drag is not Hamiltonian. It remains a generalized force, recorded as the non-symplectic part of the vector field.
 
+### 2.5 Constraints, handedness, jumps, bonds
+
+Decided on 23 December 2026.
+
+- **A rod is a primitive at this scale.** It restricts the configuration space, and its tension is derived. It is an edge of the interaction graph, of its own colour. That it is a stiff bond at a finer scale is a statement about the relation between two scales, not about this one.
+- **Handedness lives in the state.** Constraints can leave a configuration space in several disconnected parts, such as the two mirror assemblies of four joined points. Which part a system is in is a discrete quantity, conserved because no motion connects them.
+- **Jumps are physical, and each layer treats them by its own law.** In the classical layer a jump of a potential is solid: a particle passes if its normal motion has the energy, changing speed, and is reflected if not. Walls of a domain are the infinite case. In the quantum layer the same jump will allow tunnelling. When several contacts happen at one instant, they are resolved in every order: if all orders agree that is the answer, otherwise the motion is refused as undetermined, since classical mechanics does not fix it.
+- **A bond is a statement about Δr.** What is frame independent between two particles is the vector Δr, itself and not its components. The law of a bond is F = g(|Δr|) Δr; a bond with a preferred direction names that direction as a vector of its own.
+
 ---
 
 ## 3. What should come out derived
@@ -91,12 +100,15 @@ The natural language for all of classical mechanics is a **configuration manifol
 
 ## 5. Rigid bodies
 
-A rigid body is a system of particles with all pairwise distances fixed. Its configuration space is SE(3), a curved manifold, and:
+A rigid body is a primitive at this scale. What is declared is a distribution of mass: basic shapes (ball, box, cylinder), each with a uniform density, a place and an orientation, joined rigidly. Its configuration space is E³ × SO(3), a curved manifold.
 
-- **Charts on SO(3)**: Euler angles, quaternions and rotation matrices are charts or coverings, with their singularities (gimbal lock) and their double cover. They are choices of description, related by transition maps, and a stringent test of the description framework.
-- **The inertia tensor is derived**: it is the kinetic metric induced on SO(3) by the mass distribution, not an input.
-- **Euler's equations are derived** from the reduced Lagrangian, together with the conservation of angular momentum and of energy for the free body, and the stability of rotation about the principal axes.
-- **Shape stays separate from pose** (`geometry_topology.md` §3.1): a rigid body is a mesh or a particle distribution in its body frame, placed in the world by a pose that is now dynamical.
+- **Mass, centre and inertia are derived** from the parts. The inertia is the kinetic metric that the mass induces on SO(3).
+- **Two bodies are different when some physics can distinguish them** (`language.md` §4). A ball and a cube may share mass and inertia and move alike in a uniform field or a linear tide, but a less uniform field pulls them differently. So bodies are compared by their whole distribution of mass, not by the moments a given world uses. How a body was put together is not physics: a box and two half boxes joined are the same body. Mirror images are different bodies.
+- **The orientation is a rotation.** Quaternions, Euler angles and axis with angle are charts or coverings, with their flaws (a double cover, gimbal lock). The dynamics is written without any of them, with the Euler–Poincaré equations.
+- **States that differ by a symmetry of the body are the same state.** How far a ball is turned cannot be told; its spin is physical and stays in the state.
+- **A field acts on every element of the body.** Force and torque are integrals, exact when the potential is at most quadratic in position. They then need only mass and inertia. Other fields are refused for now, as are couplings that are not spread over the body.
+- **The centre and the orientation move independently** in every such field, so each has its own symmetries and conserved quantities. These are symmetries of the motion and follow from the inertia: a cube, free or in a tide, keeps the same quantities as a ball, although its shape has only 24 rotations.
+- **Parts may touch but not overlap**, and must hang together: a gap would need something rigid that was not declared.
 
 ---
 
@@ -106,8 +118,8 @@ A rigid body is a system of particles with all pairwise distances fixed. Its con
 | :--- | :--- | :--- |
 | 1 (**done**) | N particles in external fields, on manifolds | Configuration manifold with explicit kinetic metric; Lagrangian and Hamiltonian descriptors related by the Legendre map; Poisson brackets; per-particle couplings; the symmetry engine acts on the whole system and checks generators against the Poisson flows of their charges; total momentum, centre of mass and angular momentum derived; documents and tokens for N particles |
 | 2 (**done**) | Interactions | Sourced fields integrated out with Green's functions (2D and 3D); generic pair potentials as definitions; third law derived; Kepler two-body reduction found; permutation invariance checked |
-| 3 | Constraints | Holonomic constraints by multipliers and by reduced coordinates, shown to agree; configuration manifold with an explicit kinetic metric |
-| 4 | Rigid bodies | SE(3) with charts on SO(3); inertia tensor derived; Euler's equations; free-body conservation laws; principal-axis stability |
+| 3 (later, with contact: `backlog.md`) | Constraints | Holonomic constraints by multipliers and by reduced coordinates, shown to agree; configuration manifold with an explicit kinetic metric |
+| 4 (**free bodies done**) | Rigid bodies | Bodies as distributions of mass; E³ × SO(3) with charts on SO(3); inertia derived; Euler's equations from the Lagrangian; conservation laws; stability about the principal axes. Contact and friction: `backlog.md` |
 
 Stage 1 status. `phi.mechanics` carries the manifold formulation; the single particle (`phi.particle.Theory`) and the system (`phi.system.SystemTheory`) both delegate to it, and a one-particle system reproduces the single-particle dynamics and symmetries exactly (tested). Fields are declared once and expanded per particle (`Field.declare`, `Field.expand`), so no field definition changed. The symmetry engine is generic in N, and its report adds the Poisson two-way check for each conserved charge. Documents use the construction `particle_system`; the declared token view lists particles in label order (lossless), the invariant view lists species in a canonical order (by mass, then charge) with multiplicity, laws and conserved one-body densities for a generic member, then the system's symmetry algebra (open question 3: canonical order chosen for now). No kernel change was needed beyond five structural tokens (`PARTICLES`, `END_PARTICLES`, `SPECIES`, `END_SPECIES`, `MULTIPLICITY`) and the construction name.
 
@@ -124,7 +136,9 @@ Whether a map closes, and whether the third law holds, are decided on formulas, 
 
 The invariant view gives multiplicities and external laws by kind, the total force of every kind of bond, and the graph itself unless kinds alone determine it. The declared view keeps what was written: *all pairs* is a rule that would also bind a particle added later, a list of pairs is not.
 
-Limits. Very symmetric graphs may exceed the search for a canonical form and are refused as unsupported. External fields are not yet merged the way bonds are: one uniform field and the same field split in two still give different invariant tokens. Distances do not fix handedness, so stages 3 and 4 must record orientation with the state.
+**Bonds and surfaces.** `phi.system.bond` writes g in a normal form, so that one law has one spelling: exponentials, sines and cosines with commensurate arguments, powers and one radical are covered, and a law in several parts gives each part and the jumps between them. Elsewhere the law is marked as not canonical, since no general algorithm exists. `phi.mechanics.surfaces` finds the surfaces where a force switches or a potential jumps, and applies the classical law, which follows from the action (the momentum changes along the normal only; the energy only by the work of a moving surface). A symmetry must carry every surface onto itself: V = F|x| is uniform on each side and still not translation invariant.
+
+Limits. Resting contact with a wall needs a constraint force and is refused until stage 3. A vector potential that jumps, a force that switches with the velocity, and a pair potential that jumps in anything but |Δr| are refused. Very symmetric graphs may exceed the search for a canonical form and are refused as unsupported. External fields are not yet merged the way bonds are: one uniform field and the same field split in two still give different invariant tokens. Distances do not fix handedness, so stages 3 and 4 must record orientation with the state.
 
 Each stage passes the flexibility test of `language.md` §2: whatever it adds is definitions, unless a kernel change is argued and recorded.
 
@@ -133,7 +147,7 @@ Each stage passes the flexibility test of `language.md` §2: whatever it adds is
 ## 7. Out of scope
 
 - Velocity-dependent interactions between charges (Darwin Lagrangian), radiation, retardation: relativistic.
-- Collisions and contact forces, friction between bodies.
+- Collisions of extended bodies, contact forces and friction between them. (Point particles bounce off walls and off each other when a potential jumps.)
 - Continuum mechanics and fields with their own dynamics.
 - Quantum statistics of identical particles (bosons, fermions): the quantum layer.
 

@@ -44,6 +44,8 @@ A well-typed expression is a physically meaningful one: dimensionally consistent
 
 Two expressions mean the same thing if a chain of transition maps (coordinates, frame, gauge, units, mesh) connects them. A model may speak in any description provided its tags are present; comparisons are made only on invariants. This is the rule already followed for gauge (`docs/design/point_particle.md`, Principle 2), turned into the semantics of the language.
 
+The same rule says when two *things* are the same: **two things are different when some physics can distinguish them.** The physics need not be present in the world at hand. A ball and a cube of equal mass and inertia move alike in a uniform field, yet they are different, because a less uniform field pulls them differently. Conversely, what no physics can tell apart is one thing, however it was described or put together.
+
 ---
 
 ## 5. Categorical foundation
@@ -121,6 +123,7 @@ What counts as physical depends on the **layer** a construction lives in, and ea
 
 - **Classically, the action is a descriptor.** Every equation of motion has infinitely many Lagrangians: total derivatives can be added, and genuinely inequivalent Lagrangians exist (the inverse problem of the calculus of variations). The model is shown the equations of motion or their invariants, never one particular Lagrangian.
 - **The exception is when the action becomes physical.** In the quantum layer e^{iS/ħ} is observable, the equivalence class shrinks to total derivatives, and even those are constrained once topology enters (topological terms, quantized couplings).
+- **Jumps of a potential change meaning with the layer.** Classically a jump is solid: it is passed or not, according to the energy of the normal motion. In the quantum layer it is crossed with an amplitude, whatever the energy. The declared potential is the same; the law belongs to the layer.
 - **Holonomies sit exactly at this boundary.** The part of the electromagnetic action that survives as physics is the phase e^{iq∮A/ħ} (`GaugeInvariantContent.phases`). Classically, the A-Lagrangian is a descriptor and F carries the physics; in the quantum layer the holonomy phases join the physical content. They are precisely the piece of the action that becomes physical.
 
 Rule for the IR:
@@ -180,8 +183,8 @@ Results:
 - Separating fields from couplings changed no result: the whole earlier test suite passed unchanged.
 
 Strains that remain, to resolve as constructions demand:
-1. **A is a vector, not a 1-form.** The Euclidean metric is used implicitly to identify them. When curved space or relativity enters, A must become a 1-form, grad must become d, and the metric must appear explicitly (as in the topology layer, where ⋆ is the only metric-dependent operator).
-2. **Time is absolute.** T is a separate scalar, which is exact for Galilean physics; spacetime will have to become one object for relativity.
+1. **A is a vector, not a 1-form.** *(Resolved in spacetime, `relativity.md` §4: there A_μ is a 1-form and the metric is explicit. Definitions still write φ and A of a frame.)* The Euclidean metric is used implicitly to identify them. When curved space or relativity enters, A must become a 1-form, grad must become d, and the metric must appear explicitly (as in the topology layer, where ⋆ is the only metric-dependent operator).
+2. **Time is absolute.** *(Resolved in spacetime: events are the primitive, T and X their coordinates in a frame.)* T is a separate scalar, which is exact for Galilean physics; spacetime will have to become one object for relativity.
 3. **The couplings list belongs to this construction.** It is a kernel for particles in external fields; field theories will need couplings between fields, which should themselves be expressible as definitions over a smaller set of primitives (actions as integrals of forms).
 4. **The drag coupling is not variational.** It needs the Lagrange–d'Alembert slot for generalized forces; that slot is part of the kernel, and in the layers of §6.4 it has no quantum counterpart without an environment.
 5. **Some definitions are chart-dependent** (the 3D flux tube is written by components). This is recorded, but a chart-free form needs a declared axis.
@@ -190,7 +193,9 @@ Strains that remain, to resolve as constructions demand:
 
 - **Interactions between particles** (`particle_systems.md` §2.2). A pair needs two points, so the expression language gains `Y`, the position of the other particle. Three kinds of interaction join the four couplings: `sourced_mass`, `sourced_charge` (a static field equation, with slots κ, μ and a reference distance) and `pair` (a potential U(X, Y)). Particular interactions, including gravity and Coulomb, are definitions.
 - **Exact questions are decided on formulas.** Whether something is conserved, is a symmetry, or closes has a yes-or-no answer. A floating-point tolerance cannot give it (it depends on the ratio of the strongest force to the weakest), and sampling cannot either (a feature may sit anywhere). `phi.mechanics.exact` differentiates symbolically, then replaces every independent exponential, sine and cosine by an independent random number and evaluates with 100 digits. Exponents that are linearly related stay related; by a theorem of Ax there are no other algebraic relations, so the answer is conclusive both ways. Signs and absolute values take the combinations of branches that are actually reached. What remains is chance coincidence and unreached branches: it is a test, not a proof. Conditions on a domain use its signed distance function and stay approximate.
-- **Approximate answers carry their error.** A trajectory is solved with tightening tolerances until two runs agree to the precision asked for. Since two runs can agree by missing the same thing, pulses, barriers, switches and narrow attractors are looked for in the formula of the force and passed through in small steps. How well a coarse description closes (`Closure.defect`) is reported apart from whether it closes.
+- **Approximate answers carry their error.** A trajectory is solved with tightening tolerances until two runs agree to the precision asked for. Since two runs can agree by missing the same thing, the formula of the force is bounded along every step with interval arithmetic, and whatever is hidden between its ends is passed through in short steps. How well a coarse description closes (`Closure.defect`) is reported apart from whether it closes.
+- **Surfaces and branches.** Signs and absolute values are held constant while differentiating (`phi.mechanics.branches`), and what happens where they switch is treated on its own (`phi.mechanics.surfaces`).
+- **Δr.** The invariant view gains `SYM_dr`, the vector from the second particle of a pair to the first, with `PIECE`, `JUMP` and `NOT_CANONICAL` for laws in parts and laws without a normal form.
 - **The interaction graph** (`phi.system.graph`). An interaction may name the pairs it acts between. Tokens gain `EDGES` in the declared view and `GRAPH`, `ROLES`, `EDGE` in the invariant one.
 
 ---
